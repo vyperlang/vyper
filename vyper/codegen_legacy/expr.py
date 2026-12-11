@@ -823,8 +823,8 @@ class Expr:
             orelse = ensure_in_memory(orelse, self.context)
 
         assert body.location == orelse.location
-        # check this once compare_type has no side effects:
-        # assert body.typ.compare_type(orelse.typ)
+        assert orelse.typ.is_subtype_of(typ)
+        assert body.typ.is_subtype_of(typ)
 
         location = body.location
         return IRnode.from_list(["if", test, body, orelse], typ=typ, location=location)
