@@ -134,6 +134,25 @@ def test_assert_refines_only_its_continuation(opcode):
     assert analysis.get_range(x, fn.get_basic_block("join").instructions[0]).is_top
 
 
+@pytest.mark.parametrize("condition", ["lt %x, 5", "gt 5, %x", "%x"])
+def test_assert_after_impossible_assert_keeps_range_empty(condition):
+    # No unsigned value is below zero, so %x has no possible value after the first
+    # assertion. Asserting %c, a comparison or copy of %x, then has no bounds to narrow.
+    analysis, fn = _analyze(f"""
+        function test {{
+        entry:
+            %x = source
+            %c = {condition}
+            %never = lt %x, 0
+            assert %never
+            assert %c
+            stop
+        }}
+        """)
+    x = fn.entry.instructions[0].output
+    assert analysis.get_range(x, fn.entry.instructions[-1]).is_empty
+
+
 @pytest.mark.parametrize("bits", [0, 1, 7, 8, 160, 248, 255, 256, 2**256 - 1])
 def test_zero_right_shift_refines_input(bits):
     analysis, fn = _analyze(f"""
