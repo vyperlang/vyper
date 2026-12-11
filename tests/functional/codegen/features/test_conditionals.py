@@ -27,6 +27,22 @@ def doit():
     c.doit()
 
 
+def test_branch_unreachable_after_argument_clamp(get_contract):
+    # A uint8 argument is at most 255, so the branch can never be taken.
+    # The conversion and unsafe_add inside it must still compile.
+    code = """
+@external
+def foo(x: uint8) -> int128:
+    y: uint256 = convert(x, uint256)
+    if y > 300:
+        return unsafe_add(convert(y, int128), 1)
+    return 0
+    """
+    c = get_contract(code)
+    for x in (0, 1, 255):
+        assert c.foo(x) == 0
+
+
 def test_single_branch_underflow_private(get_contract):
     code = """
 @internal
