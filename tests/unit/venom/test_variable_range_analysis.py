@@ -9,11 +9,11 @@ from vyper.venom.analysis.variable_range.value_range import SIGNED_MAX, SIGNED_M
 from vyper.venom.parser import parse_venom
 
 
-def _analyze(source: str):
+def _analyze(source: str, *, refine_assertions: bool = False):
     ctx = parse_venom(source)
     fn = next(iter(ctx.functions.values()))
     analyses = IRAnalysesCache(fn)
-    analysis = analyses.request_analysis(VariableRangeAnalysis)
+    analysis = analyses.request_analysis(VariableRangeAnalysis, refine_assertions=refine_assertions)
     return analysis, fn
 
 
@@ -112,7 +112,8 @@ def test_eq_branch_sets_constant():
 
 @pytest.mark.parametrize("opcode", ["assert", "assert_unreachable"])
 def test_assert_refines_only_its_continuation(opcode):
-    analysis, fn = _analyze(f"""
+    analysis, fn = _analyze(
+        f"""
         function test {{
         entry:
             %x = source
@@ -126,7 +127,9 @@ def test_assert_refines_only_its_continuation(opcode):
         join:
             stop
         }}
-        """)
+        """,
+        refine_assertions=True,
+    )
     x = fn.entry.instructions[0].output
     _, _, guard, jump = fn.get_basic_block("check").instructions
     assert analysis.get_range(x, guard).is_top
@@ -136,7 +139,8 @@ def test_assert_refines_only_its_continuation(opcode):
 
 @pytest.mark.parametrize("condition", ["lt %x, 5", "gt 5, %x"])
 def test_unsigned_comparison_on_empty_range(condition):
-    analysis, fn = _analyze(f"""
+    analysis, fn = _analyze(
+        f"""
         function test {{
         entry:
             %x = source
@@ -153,14 +157,17 @@ def test_unsigned_comparison_on_empty_range(condition):
         exit:
             stop
         }}
-        """)
+        """,
+        refine_assertions=True,
+    )
     x = fn.entry.instructions[0].output
     assert analysis.get_range(x, fn.get_basic_block("small").instructions[0]).is_empty
 
 
 @pytest.mark.parametrize("bits", [0, 1, 7, 8, 160, 248, 255, 256, 2**256 - 1])
 def test_zero_right_shift_refines_input(bits):
-    analysis, fn = _analyze(f"""
+    analysis, fn = _analyze(
+        f"""
         function test {{
         entry:
             %x = source
@@ -169,7 +176,9 @@ def test_zero_right_shift_refines_input(bits):
             assert %fits
             stop
         }}
-        """)
+        """,
+        refine_assertions=True,
+    )
     x, _, _, guard, stop = fn.entry.instructions
     expected = ValueRange.iv(0, (1 << bits) - 1) if bits < 256 else ValueRange.top()
     assert analysis.get_range(x.output, guard).is_top
@@ -177,7 +186,8 @@ def test_zero_right_shift_refines_input(bits):
 
 
 def test_zero_right_shift_with_unknown_shift_keeps_input_range():
-    analysis, fn = _analyze("""
+    analysis, fn = _analyze(
+        """
         function test {
         entry:
             %x = source
@@ -187,7 +197,9 @@ def test_zero_right_shift_with_unknown_shift_keeps_input_range():
             assert %fits
             stop
         }
-        """)
+        """,
+        refine_assertions=True,
+    )
     x = fn.entry.instructions[0].output
     assert analysis.get_range(x, fn.entry.instructions[-1]).is_top
 
@@ -1867,7 +1879,8 @@ def test_signextend_then_unsigned_comparison():
 def test_widening_bounds_checked_loop_visits(op, start):
     # The check bounds the back edge to [0, 255]. Each trip through the
     # analysis can tighten one endpoint by one, even for a short loop.
-    analysis, fn = _analyze(f"""
+    analysis, fn = _analyze(
+        f"""
         function test {{
         entry:
             %initial = {start}
@@ -1885,7 +1898,9 @@ def test_widening_bounds_checked_loop_visits(op, start):
         exit:
             stop
         }}
-        """)
+        """,
+        refine_assertions=True,
+    )
     loop = fn.get_basic_block("loop")
     assert analysis._visit_count[loop] <= analysis.WIDEN_THRESHOLD + 2
     x = loop.instructions[0].output

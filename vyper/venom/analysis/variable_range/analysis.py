@@ -46,7 +46,7 @@ class VariableRangeAnalysis(IRAnalysis):
     # after this many visits to a block, start applying widening
     WIDEN_THRESHOLD = 2
 
-    def analyze(self, *, refine_assertions: bool = True) -> None:
+    def analyze(self, *, refine_assertions: bool = False) -> None:
         self._refine_assertions = refine_assertions
         self.cfg = self.analyses_cache.request_analysis(CFGAnalysis)
         self.dfg = self.analyses_cache.request_analysis(DFGAnalysis)
@@ -220,6 +220,9 @@ class VariableRangeAnalysis(IRAnalysis):
             return state
 
         cond, true_label, false_label = term.operands
+        # If both outcomes reach the same block, neither constrains its inputs.
+        if true_label == false_label:
+            return state
         branch: Optional[bool] = None
         if isinstance(true_label, IRLabel) and true_label.value == succ.label.value:
             branch = True

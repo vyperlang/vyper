@@ -105,6 +105,23 @@ def f(x: uint8) -> uint256:
         assert c.f(x) == x
 
 
+def test_unreachable_underflow_through_memory(get_contract):
+    # Load elimination can forward the stored comparison to the subtraction.
+    code = """
+@external
+def f(x: uint8) -> uint256:
+    y: uint256 = convert(x, uint256)
+    if (y & 255) != y:
+        z: uint256[2] = empty(uint256[2])
+        z[0] = convert(y > 255, uint256)
+        return z[0] - 1
+    return y
+    """
+    c = get_contract(code)
+    for x in (0, 1, 255):
+        assert c.f(x) == x
+
+
 def test_single_branch_underflow_private(get_contract):
     code = """
 @internal

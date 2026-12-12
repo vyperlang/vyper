@@ -1,12 +1,10 @@
 from vyper.utils import SizeLimits, int_bounds, int_log2, is_power_of_two, wrap256
 from vyper.venom.analysis.dfg import DFGAnalysis
-from vyper.venom.analysis.dominators import DominatorTreeAnalysis
 from vyper.venom.analysis.liveness import LivenessAnalysis
 from vyper.venom.analysis.variable_range import VariableRangeAnalysis
 from vyper.venom.analysis.variable_range.evaluators import eval_compare
 from vyper.venom.basicblock import (
     COMPARATOR_INSTRUCTIONS,
-    IRBasicBlock,
     IRInstruction,
     IRLabel,
     IRLiteral,
@@ -47,11 +45,6 @@ class AlgebraicOptimizationPass(IRPass):
     def run_pass(self):
         self.dfg = self.analyses_cache.request_analysis(DFGAnalysis)
         self.range_analysis = self.analyses_cache.force_analysis(VariableRangeAnalysis)
-        self._assertion_inputs = self._collect_assertion_inputs()
-        if self._assertion_inputs:
-            # Keep the analysis with assertion facts in the shared cache.
-            self._ranges_without_asserts = VariableRangeAnalysis(self.analyses_cache, self.function)
-            self._ranges_without_asserts.analyze(refine_assertions=False)
         self.updater = InstUpdater(self.dfg)
         self._handle_offset()
 
@@ -59,76 +52,6 @@ class AlgebraicOptimizationPass(IRPass):
         self._rewrite_all()
 
         self.analyses_cache.invalidate_analysis(LivenessAnalysis)
-
-    def _ranges_for(self, inst: IRInstruction) -> VariableRangeAnalysis:
-        if inst in self._assertion_inputs:
-            return self._ranges_without_asserts
-        return self.range_analysis
-
-    @staticmethod
-    def _compare_ranges(inst: IRInstruction, ranges: VariableRangeAnalysis) -> int | None:
-        lhs = ranges.get_range(inst.operands[-1], inst)
-        rhs = ranges.get_range(inst.operands[-2], inst)
-        return eval_compare(inst.opcode, lhs, rhs).as_constant()
-
-    def _collect_assertion_inputs(self) -> set[IRInstruction]:
-        if not self.range_analysis.asserted_ranges:
-            return set()
-
-        # SCCP can discover a failure after folding a branch, even if the
-        # assertion is not yet constant. For checks that could fail, only
-        # fold their inputs using bounds independent of earlier assertions.
-        pending = []
-        for bb in self.function.get_basic_blocks():
-            for inst in bb.instructions:
-                if inst.opcode not in ("assert", "assert_unreachable"):
-                    continue
-                cond = self.range_analysis.get_range(inst.operands[0], inst)
-                if not cond.is_empty and cond.lo <= 0 <= cond.hi:
-                    pending.append(inst)
-
-        seen: set[IRInstruction] = set()
-        joins: set[IRBasicBlock] = set()
-        while pending:
-            inst = pending.pop()
-            if inst in seen:
-                continue
-            seen.add(inst)
-            if inst.is_phi and inst.parent not in joins:
-                # A phi also depends on the branches selecting its input.
-                joins.add(inst.parent)
-                pending.extend(self._phi_branches(inst.parent))
-            for var in inst.get_input_variables():
-                producer = self.dfg.get_producing_instruction(var)
-                if producer is not None:
-                    pending.append(producer)
-
-        # Avoid a second analysis when no input is a candidate for a range rewrite.
-        return {
-            inst
-            for inst in seen
-            if inst.opcode == "signextend"
-            or (inst.is_comparator and self._compare_ranges(inst, self.range_analysis) is not None)
-        }
-
-    def _phi_branches(self, join: IRBasicBlock) -> list[IRInstruction]:
-        # Stop at the join's immediate dominator. A branch before it can
-        # control whether the region is entered, but cannot select a phi input.
-        dom = self.analyses_cache.request_analysis(DominatorTreeAnalysis)
-        start = dom.immediate_dominator(join)
-        pending = list(dom.cfg.cfg_in(join))
-        seen: set[IRBasicBlock] = set()
-        branches = []
-        while pending:
-            bb = pending.pop()
-            if bb in seen:
-                continue
-            seen.add(bb)
-            if bb.instructions[-1].opcode == "jnz":
-                branches.append(bb.instructions[-1])
-            if bb is not start:
-                pending.extend(dom.cfg.cfg_in(bb))
-        return branches
 
     def _compute_iszero_targets(self) -> dict[IRVariable, tuple[IROperand, ...]]:
         targets: dict[IRVariable, tuple[IROperand, ...]] = {}
@@ -279,7 +202,7 @@ class AlgebraicOptimizationPass(IRPass):
 
         # range-based: if x is in the valid signed range for (n+1) bytes,
         # signextend is a no-op
-        x_range = self._ranges_for(inst).get_range(x_op, inst)
+        x_range = self.range_analysis.get_range(x_op, inst)
         if x_range.is_top or x_range.is_empty:
             return
         bits = 8 * (n + 1)
@@ -446,7 +369,9 @@ class AlgebraicOptimizationPass(IRPass):
 
         # Range-based comparison optimization: fold if the operand ranges
         # decide the comparison (literals are ranged as constants).
-        result = self._compare_ranges(inst, self._ranges_for(inst))
+        a_range = self.range_analysis.get_range(operands[-1], inst)  # first in text
+        b_range = self.range_analysis.get_range(operands[-2], inst)  # second in text
+        result = eval_compare(opcode, a_range, b_range).as_constant()
         if result is not None:
             self.updater.mk_assign(inst, IRLiteral(result))
             return
