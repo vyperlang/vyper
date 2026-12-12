@@ -101,19 +101,18 @@ class VariableRangeAnalysis(IRAnalysis):
             for pred in self.cfg.cfg_in(bb):
                 pred_states[pred] = self._edge_state(pred, bb)
             state = self._join_states(pred_states.values())
-            state = self._normalize_state(state)
-
-            # Apply widening if visited too many times (loop back-edge)
-            if self._visit_count[bb] > self.WIDEN_THRESHOLD:
-                old_state = self._entry_state[bb]
-                if old_state is not None:
-                    state = self._widen_states(old_state, state)
 
         for inst in bb.instructions:
             if inst.opcode != "phi" or inst.output is None:
                 break
             phi_range = self._phi_range(inst)
             self._write_range(state, inst.output, phi_range)
+
+        # Widen the complete entry state, including loop-carried phi values.
+        if self._visit_count[bb] > self.WIDEN_THRESHOLD:
+            old_state = self._entry_state[bb]
+            assert old_state is not None
+            return self._widen_states(old_state, state)
 
         return state
 
@@ -397,43 +396,18 @@ class VariableRangeAnalysis(IRAnalysis):
     def _copy_state(self, state: RangeState) -> RangeState:
         return dict(state)
 
-    def _normalize_state(self, state: RangeState) -> RangeState:
-        to_delete = [var for var, rng in state.items() if rng.is_top]
-        for var in to_delete:
-            del state[var]
-        return state
-
     def _widen_states(self, old_state: RangeState, new_state: RangeState) -> RangeState:
-        """
-        Widen per-variable ranges to guarantee convergence in loops
-        """
-        result = self._copy_state(new_state)
-        for var in result:
-            old_range = old_state.get(var, ValueRange.top())
-            new_range = result[var]
-            widened = self._widen_range(old_range, new_range)
-            result[var] = widened
+        """Once widening starts, a range can only move from empty to an interval to TOP."""
+        result: RangeState = {}
+        for var, new in new_state.items():
+            old = old_state.get(var)
+            if old is None:
+                continue  # Missing from either state means TOP.
+            if old.is_empty:
+                result[var] = new
+            elif new.is_empty or (old.lo <= new.lo and new.hi <= old.hi):
+                # Keep the previous bound. A check on the back edge can
+                # otherwise narrow a loop variable by one on every visit.
+                result[var] = old
+            # A growing interval widens to TOP, represented by omission.
         return result
-
-    def _widen_range(self, old_range: ValueRange, new_range: ValueRange) -> ValueRange:
-        """
-        Return a widened range between two iterations.
-
-        If the new bounds exceed the previous ones, widen to TOP; otherwise keep
-        the new (tighter or equal) bounds.
-        """
-        if old_range.is_top or new_range.is_top:
-            return ValueRange.top()
-        if old_range.is_empty:
-            return new_range
-        if new_range.is_empty:
-            return old_range
-
-        # If the range is growing, widen to top
-        # TODO: more precise widening possible using a finite set of
-        # thresholds (e.g., powers of 2, type boundaries) instead of
-        # jumping straight to top.
-        if new_range.lo < old_range.lo or new_range.hi > old_range.hi:
-            return ValueRange.top()
-
-        return new_range

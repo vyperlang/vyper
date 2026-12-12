@@ -1897,6 +1897,34 @@ def test_signextend_then_unsigned_comparison():
     assert under_range.hi <= 199 or under_range.is_top
 
 
+@pytest.mark.parametrize("op, start", [("sub", 10), ("add", 245)])
+def test_widening_bounds_checked_loop_visits(op, start):
+    # The check bounds the back edge to [0, 255]. Each trip through the
+    # analysis can tighten one endpoint by one, even for a short loop.
+    analysis, fn = _analyze(f"""
+        function test {{
+        entry:
+            %initial = {start}
+            jmp @loop
+        loop:
+            %x = phi @entry, %initial, @body, %next
+            %again = source
+            jnz %again, @body, @exit
+        body:
+            %next = {op} %x, 1
+            %fits = lt %next, 256
+            assert %fits
+            jmp @loop
+        exit:
+            stop
+        }}
+        """)
+    loop = fn.get_basic_block("loop")
+    assert analysis._visit_count[loop] <= analysis.WIDEN_THRESHOLD + 1
+    x = loop.instructions[0].output
+    assert analysis.get_range(x, loop.instructions[-1]) == ValueRange.iv(0, 255)
+
+
 def test_loop_counter_bounds():
     """Test that loop counter ranges are properly tracked through back edges."""
     analysis, fn = _analyze("""
