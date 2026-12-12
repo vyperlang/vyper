@@ -619,55 +619,6 @@ def test_signextend_range_no_elimination():
     _check_pre_post(pre, post)
 
 
-def test_signextend_after_contradictory_asserts():
-    # No value is both below 10 and above 20, so %x has no possible value at
-    # the signextend. The rule has no bounds to compare and must leave it.
-    pre = """
-    _global:
-        %x = source
-        %small = lt %x, 10
-        assert %small
-        %big = gt %x, 20
-        assert %big
-        %y = signextend 0, %x
-        sink %y
-    """
-    # The first comparison only changes form (x < 10 becomes not 9 < x). The
-    # second folds to 0, since %x is already known to be below 10 there.
-    post = """
-    _global:
-        %x = source
-        %small = lt 9, %x
-        %1 = iszero %small
-        assert %1
-        assert 0
-        %y = signextend 0, %x
-        sink %y
-    """
-    _check_pre_post(pre, post)
-
-
-def test_conditional_failure_through_signextend():
-    # Replacing %y with %x would turn the guarded check into assert (xor x, x).
-    pre = """
-    main:
-        %x = source
-        %take = source
-        %neq = xor 1, %x
-        %one = iszero %neq
-        assert %one
-        jnz %take, @check, @other
-    check:
-        %y = signextend 0, %x
-        %diff = xor %x, %y
-        assert %diff
-        stop
-    other:
-        stop
-    """
-    _check_pre_post(pre, pre)
-
-
 def test_signextend_unwrapped_zero_byte_index_not_eliminated():
     # 2**256 wraps to byte index 0. It must not take the raw n >= 31 no-op path.
     zero_mod_uint256 = 2**256

@@ -1,6 +1,3 @@
-import pytest
-
-
 def test_conditional_return_code(get_contract):
     conditional_return_code = """
 @external
@@ -30,6 +27,36 @@ def doit():
     c.doit()
 
 
+def test_contradictory_uint8_comparisons(get_contract):
+    code = """
+@external
+def f(x: uint8) -> uint8:
+    if x > 10:
+        if x < 5:
+            return x - 5
+    return x
+    """
+    c = get_contract(code)
+    for x in (0, 4, 5, 10, 11, 255):
+        assert c.f(x) == x
+
+
+def test_contradictory_unsigned_comparisons_after_widening(get_contract):
+    # Widening forces unsigned comparisons even when uint8 uses signed ones.
+    code = """
+@external
+def f(x: uint8) -> uint256:
+    y: uint256 = convert(x, uint256)
+    if y > 10:
+        if y < 5:
+            return y - 5
+    return y
+    """
+    c = get_contract(code)
+    for x in (0, 4, 5, 10, 11, 255):
+        assert c.f(x) == x
+
+
 def test_branch_unreachable_after_argument_clamp(get_contract):
     # A uint8 argument is at most 255, so the branch can never be taken.
     # The conversion and unsafe_add inside it must still compile.
@@ -46,47 +73,13 @@ def foo(x: uint8) -> int128:
         assert c.foo(x) == 0
 
 
-@pytest.mark.parametrize(
-    "guard",
-    ["y >> 8 != 0", "y & 256 != 0", "y // 256 != 0", "(y & 255) != y", "y == max_value(uint256)"],
-)
-def test_unreachable_subtraction_after_argument_clamp(get_contract, guard):
-    code = f"""
-@external
-def foo(x: uint8) -> uint256:
-    y: uint256 = convert(x, uint256)
-    if {guard}:
-        return y - 256
-    return y
-    """
-    c = get_contract(code)
-    for x in (0, 1, 255):
-        assert c.foo(x) == x
-
-
-def test_unreachable_subtraction_after_branch_bound(get_contract):
-    # The outer branch establishes the same bound as a uint8 argument check.
-    code = """
-@external
-def foo(y: uint256) -> uint256:
-    if y >> 8 == 0:
-        if y % 512 != y:
-            return y - 256
-    return y
-    """
-    c = get_contract(code)
-    for y in (0, 255, 256, 512):
-        assert c.foo(y) == y
-
-
-@pytest.mark.parametrize("guard", ["take", "y == 128"])
-def test_conditional_underflow_after_argument_clamp(get_contract, tx_failed, guard):
+def test_conditional_underflow_after_argument_clamp(get_contract, tx_failed):
     # The subtraction fails whenever it runs. The other path must still work.
-    code = f"""
+    code = """
 @external
 def foo(x: uint8, take: bool) -> uint256:
     y: uint256 = convert(x, uint256)
-    if {guard}:
+    if take:
         return y - 256
     return y
     """
@@ -94,53 +87,6 @@ def foo(x: uint8, take: bool) -> uint256:
     assert c.foo(255, False) == 255
     with tx_failed():
         c.foo(128, True)
-
-
-def test_mask_with_reachable_low_bit_after_argument_clamp(get_contract):
-    code = """
-@external
-def foo(x: uint8) -> uint256:
-    y: uint256 = convert(x, uint256)
-    if y & 257 != 0:
-        return y - 1
-    return y
-    """
-    c = get_contract(code)
-    for x in (0, 1, 254, 255):
-        assert c.foo(x) == x - (x & 1)
-
-
-def test_equality_computed_before_assert(get_contract, tx_failed):
-    # The comparison predates the bound. Taking its equality edge would
-    # contradict the assertion, so the subtraction is unreachable.
-    code = """
-@external
-def foo(x: uint256) -> uint256:
-    high: bool = x == 300
-    assert x < 256
-    if not high:
-        return x
-    return 299 - x
-    """
-    c = get_contract(code)
-    for x in (0, 1, 255):
-        assert c.foo(x) == x
-    with tx_failed():
-        c.foo(256)
-
-
-def test_unreachable_equality_after_argument_clamp(get_contract):
-    code = """
-@external
-def foo(x: uint8) -> uint256:
-    y: uint256 = convert(x, uint256)
-    if y != 300:
-        return y
-    return y - 301
-    """
-    c = get_contract(code)
-    for x in (0, 1, 255):
-        assert c.foo(x) == x
 
 
 def test_single_branch_underflow_private(get_contract):

@@ -41,6 +41,7 @@ class VariableRangeAnalysis(IRAnalysis):
     _exit_state: dict[IRBasicBlock, Optional[RangeState]]  # range state at block exit
     _inst_entry_env: dict[IRInstruction, RangeState]  # range state before each instruction
     _visit_count: dict[IRBasicBlock, int]  # number of times block visited (for widening)
+    asserted_ranges: dict[IRInstruction, ValueRange]  # input range after each width check
 
     # after this many visits to a block, start applying widening
     WIDEN_THRESHOLD = 2
@@ -53,6 +54,7 @@ class VariableRangeAnalysis(IRAnalysis):
         self._exit_state = {bb: None for bb in self.function.get_basic_blocks()}
         self._inst_entry_env = {}
         self._visit_count = {bb: 0 for bb in self.function.get_basic_blocks()}
+        self.asserted_ranges = {}
 
         worklist = deque([self.function.entry])
 
@@ -101,18 +103,19 @@ class VariableRangeAnalysis(IRAnalysis):
             for pred in self.cfg.cfg_in(bb):
                 pred_states[pred] = self._edge_state(pred, bb)
             state = self._join_states(pred_states.values())
+            state = self._normalize_state(state)
+
+            # Apply widening if visited too many times (loop back-edge)
+            if self._visit_count[bb] > self.WIDEN_THRESHOLD:
+                old_state = self._entry_state[bb]
+                if old_state is not None:
+                    state = self._widen_states(old_state, state)
 
         for inst in bb.instructions:
             if inst.opcode != "phi" or inst.output is None:
                 break
             phi_range = self._phi_range(inst)
             self._write_range(state, inst.output, phi_range)
-
-        # Widen the complete entry state, including loop-carried phi values.
-        if self._visit_count[bb] > self.WIDEN_THRESHOLD:
-            old_state = self._entry_state[bb]
-            assert old_state is not None
-            return self._widen_states(old_state, state)
 
         return state
 
@@ -123,9 +126,7 @@ class VariableRangeAnalysis(IRAnalysis):
             self._inst_entry_env[inst] = self._copy_state(env)
 
             if inst.opcode in ("assert", "assert_unreachable"):
-                # Execution continues past either assertion only if its operand is nonzero.
-                env = self._apply_condition(inst.operands[0], True, env)
-                continue
+                self._apply_width_check(inst, env)
 
             if inst.opcode == "phi" or not inst.has_outputs:
                 continue
@@ -135,6 +136,32 @@ class VariableRangeAnalysis(IRAnalysis):
                 self._write_range(env, output, new_range)
 
         return env
+
+    def _apply_width_check(self, inst: IRInstruction, env: RangeState) -> None:
+        # The unsigned ABI check asserts iszero(shr(bits, x)). On success
+        # the high bits of x are zero, so unsigned comparisons can narrow x.
+        test = self.dfg.get_producing_instruction(inst.operands[0])
+        if test is None or test.opcode != "iszero":
+            return
+        shift = self.dfg.get_producing_instruction(test.operands[0])
+        if shift is None or shift.opcode != "shr":
+            return
+        value, bits = shift.operands
+        if not isinstance(value, IRVariable) or not isinstance(bits, IRLiteral):
+            return
+        width = wrap256(bits.value)
+        if width >= 256:
+            return
+
+        bound = ValueRange.iv(0, (1 << width) - 1)
+        narrowed = _operand_range(value, env).intersect(bound)
+        if self._visit_count[inst.parent] > self.WIDEN_THRESHOLD:
+            # A check inside a loop can tighten one endpoint per visit.
+            # Widen only this fact, retaining the bound proved by the check.
+            old = self.asserted_ranges[inst]
+            narrowed = self._widen_range(old, old.union(narrowed)).intersect(bound)
+        self.asserted_ranges[inst] = narrowed
+        self._write_range(env, value, narrowed)
 
     def _evaluate_inst(self, inst: IRInstruction, env: RangeState) -> ValueRange:
         """
@@ -192,8 +219,6 @@ class VariableRangeAnalysis(IRAnalysis):
             return state
 
         cond, true_label, false_label = term.operands
-        if true_label == false_label:
-            return state
         branch: Optional[bool] = None
         if isinstance(true_label, IRLabel) and true_label.value == succ.label.value:
             branch = True
@@ -205,50 +230,97 @@ class VariableRangeAnalysis(IRAnalysis):
         return self._apply_condition(cond, branch, state)
 
     def _apply_condition(self, operand: IROperand, is_true: bool, state: RangeState) -> RangeState:
-        """Refine the state where an assertion or branch condition has a known truth value."""
-        while isinstance(operand, IRVariable):
-            current = state.get(operand, ValueRange.top())
-            if current.is_empty:
-                break
-            if not is_true:
-                self._write_range(state, operand, current.clamp(0, 0))
-            # A nonzero condition can exclude zero from either end of an
-            # interval. If zero is in the middle, keep the interval intact.
-            elif current.lo == 0:
-                self._write_range(state, operand, current.clamp(1, None))
-            elif current.hi == 0:
-                self._write_range(state, operand, current.clamp(None, -1))
+        if isinstance(operand, IRLiteral):
+            return state
+        if not isinstance(operand, IRVariable):
+            return state
 
-            inst = self.dfg.get_producing_instruction(operand)
-            if inst is None:
-                break
-            if inst.opcode in ("assign", "iszero"):
-                if inst.opcode == "iszero":
-                    is_true = not is_true
-                operand = inst.operands[0]
-                continue
-            # Algebraic optimization also represents equality as iszero(xor(a, b)).
-            if (inst.opcode == "eq" and is_true) or (inst.opcode == "xor" and not is_true):
-                return self._apply_eq(inst, state)
-            if inst.opcode in {"lt", "gt", "slt", "sgt"}:
-                return self._apply_compare(inst, is_true, state)
-            if inst.opcode == "shr" and not is_true:
-                value, shift = inst.operands
-                bits = _operand_range(shift, state).as_constant()
-                # x >> k == 0 implies x < 2**k. Shifts of 256 or more
-                # always yield zero, so they say nothing about x.
-                if isinstance(value, IRVariable) and bits is not None and 0 <= bits < 256:
-                    value_range = state.get(value, ValueRange.top())
-                    self._write_range(state, value, value_range.clamp(0, (1 << bits) - 1))
-            break
+        inst = self.dfg.get_producing_instruction(operand)
+        if inst is None:
+            return state
+
+        if inst.opcode == "assign":
+            inner_op = inst.operands[-1]
+            return self._apply_condition(inner_op, is_true, state)
+
+        if inst.opcode == "iszero":
+            return self._apply_iszero(inst, is_true, state)
+        if inst.opcode == "eq":
+            return self._apply_eq(inst, is_true, state)
+        if inst.opcode in {"lt", "gt", "slt", "sgt"}:
+            return self._apply_compare(inst, is_true, state)
+
         return state
 
-    def _apply_eq(self, inst: IRInstruction, state: RangeState) -> RangeState:
-        lhs, rhs = inst.operands
-        common = _operand_range(lhs, state).intersect(_operand_range(rhs, state))
-        for operand in inst.operands:
-            if isinstance(operand, IRVariable):
-                self._write_range(state, operand, common)
+    def _apply_iszero(self, inst: IRInstruction, is_true: bool, state: RangeState) -> RangeState:
+        """Apply iszero-based branch refinement.
+
+        On the true branch: value == 0
+        On the false branch: value != 0
+
+        IMPORTANT: For the false branch, we cannot simply intersect with
+        [1, UNSIGNED_MAX] because that would exclude negative values.
+        Negative values like -128 are non-zero (they're 0xFF...FF80 in unsigned).
+
+        For ranges that include both negative and non-negative values,
+        "non-zero" means we can only exclude exactly 0 from the range.
+        If the range is [lo, hi] where lo <= 0 <= hi, we can narrow to
+        [lo, -1] U [1, hi], but since we can only represent contiguous ranges,
+        we have to be conservative.
+        """
+        target = inst.operands[-1]
+        if not isinstance(target, IRVariable):
+            return state
+        if is_true:
+            self._write_range(state, target, ValueRange.constant(0))
+        else:
+            current = state.get(target, ValueRange.top())
+            # On false branch, value is non-zero.
+
+            if current.is_top:
+                # Can't narrow TOP meaningfully for non-zero
+                return state
+            if current.is_empty:
+                return state
+
+            if current.lo < 0:
+                # Range includes negative values (which are all non-zero)
+                if current.hi < 0:
+                    # Range doesn't contain zero, no narrowing needed
+                    return state
+                elif current.hi == 0:
+                    # Range is [lo, 0], narrow to [lo, -1]
+                    new_range = current.clamp(None, -1)
+                    if not new_range.is_empty:
+                        self._write_range(state, target, new_range)
+                # Range spans zero: [lo, hi] where lo < 0 < hi
+                # Non-zero means [lo, -1] ∪ [1, hi], which we can't represent
+                # Be conservative: don't narrow
+            else:
+                # Range is entirely non-negative, intersect with [1, UNSIGNED_MAX]
+                # Write even if empty (BOTTOM) - means false branch is unreachable
+                nonzero_range = ValueRange.iv(1, UNSIGNED_MAX)
+                new_range = current.intersect(nonzero_range)
+                self._write_range(state, target, new_range)
+        return state
+
+    def _apply_eq(self, inst: IRInstruction, is_true: bool, state: RangeState) -> RangeState:
+        lhs, rhs = inst.operands[-1], inst.operands[-2]
+        if not is_true:
+            return state
+
+        if isinstance(lhs, IRVariable) and isinstance(rhs, IRLiteral):
+            # Normalize literal to signed representation for range system
+            self._write_range(state, lhs, ValueRange.constant(wrap256(rhs.value, signed=True)))
+        elif isinstance(rhs, IRVariable) and isinstance(lhs, IRLiteral):
+            # Normalize literal to signed representation for range system
+            self._write_range(state, rhs, ValueRange.constant(wrap256(lhs.value, signed=True)))
+        elif isinstance(lhs, IRVariable) and isinstance(rhs, IRVariable):
+            lhs_range = state.get(lhs, ValueRange.top())
+            rhs_range = state.get(rhs, ValueRange.top())
+            new_range = lhs_range.intersect(rhs_range)
+            self._write_range(state, lhs, new_range)
+            self._write_range(state, rhs, new_range)
         return state
 
     def _apply_compare(self, inst: IRInstruction, is_true: bool, state: RangeState) -> RangeState:
@@ -396,18 +468,43 @@ class VariableRangeAnalysis(IRAnalysis):
     def _copy_state(self, state: RangeState) -> RangeState:
         return dict(state)
 
+    def _normalize_state(self, state: RangeState) -> RangeState:
+        to_delete = [var for var, rng in state.items() if rng.is_top]
+        for var in to_delete:
+            del state[var]
+        return state
+
     def _widen_states(self, old_state: RangeState, new_state: RangeState) -> RangeState:
-        """Once widening starts, a range can only move from empty to an interval to TOP."""
-        result: RangeState = {}
-        for var, new in new_state.items():
-            old = old_state.get(var)
-            if old is None:
-                continue  # Missing from either state means TOP.
-            if old.is_empty:
-                result[var] = new
-            elif new.is_empty or (old.lo <= new.lo and new.hi <= old.hi):
-                # Keep the previous bound. A check on the back edge can
-                # otherwise narrow a loop variable by one on every visit.
-                result[var] = old
-            # A growing interval widens to TOP, represented by omission.
+        """
+        Widen per-variable ranges to guarantee convergence in loops
+        """
+        result = self._copy_state(new_state)
+        for var in result:
+            old_range = old_state.get(var, ValueRange.top())
+            new_range = result[var]
+            widened = self._widen_range(old_range, new_range)
+            result[var] = widened
         return result
+
+    def _widen_range(self, old_range: ValueRange, new_range: ValueRange) -> ValueRange:
+        """
+        Return a widened range between two iterations.
+
+        If the new bounds exceed the previous ones, widen to TOP; otherwise keep
+        the new (tighter or equal) bounds.
+        """
+        if old_range.is_top or new_range.is_top:
+            return ValueRange.top()
+        if old_range.is_empty:
+            return new_range
+        if new_range.is_empty:
+            return old_range
+
+        # If the range is growing, widen to top
+        # TODO: more precise widening possible using a finite set of
+        # thresholds (e.g., powers of 2, type boundaries) instead of
+        # jumping straight to top.
+        if new_range.lo < old_range.lo or new_range.hi > old_range.hi:
+            return ValueRange.top()
+
+        return new_range
