@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_conditional_return_code(get_contract):
     conditional_return_code = """
 @external
@@ -41,6 +44,35 @@ def foo(x: uint8) -> int128:
     c = get_contract(code)
     for x in (0, 1, 255):
         assert c.foo(x) == 0
+
+
+@pytest.mark.parametrize("guard", ["y >> 8", "y & 256", "y // 256"])
+def test_unreachable_subtraction_after_argument_clamp(get_contract, guard):
+    code = f"""
+@external
+def foo(x: uint8) -> uint256:
+    y: uint256 = convert(x, uint256)
+    if {guard} != 0:
+        return y - 256
+    return y
+    """
+    c = get_contract(code)
+    for x in (0, 1, 255):
+        assert c.foo(x) == x
+
+
+def test_mask_with_reachable_low_bit_after_argument_clamp(get_contract):
+    code = """
+@external
+def foo(x: uint8) -> uint256:
+    y: uint256 = convert(x, uint256)
+    if y & 257 != 0:
+        return y - 1
+    return y
+    """
+    c = get_contract(code)
+    for x in (0, 1, 254, 255):
+        assert c.foo(x) == x - (x & 1)
 
 
 def test_single_branch_underflow_private(get_contract):

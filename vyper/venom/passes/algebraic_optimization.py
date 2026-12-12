@@ -2,7 +2,7 @@ from vyper.utils import SizeLimits, int_bounds, int_log2, is_power_of_two, wrap2
 from vyper.venom.analysis.dfg import DFGAnalysis
 from vyper.venom.analysis.liveness import LivenessAnalysis
 from vyper.venom.analysis.variable_range import VariableRangeAnalysis
-from vyper.venom.analysis.variable_range.evaluators import eval_compare
+from vyper.venom.analysis.variable_range.evaluators import eval_compare, eval_iszero
 from vyper.venom.basicblock import (
     COMPARATOR_INSTRUCTIONS,
     IRInstruction,
@@ -111,6 +111,13 @@ class AlgebraicOptimizationPass(IRPass):
             self.updater.update_operands(inst, replacements)
 
     def _rewrite_inst(self, inst: IRInstruction):
+        if inst.opcode == "jnz" and isinstance(inst.operands[0], IRVariable):
+            # Give SCCP the branch decision before it checks assertions in either arm.
+            cond = inst.operands[0]
+            is_zero = eval_iszero(self.range_analysis.get_range(cond, inst)).as_constant()
+            if is_zero is not None:
+                self.updater.update_operands(inst, {cond: IRLiteral(int(not is_zero))})
+            return
         if inst.num_outputs != 1:
             return
         if inst.is_volatile or inst.opcode == "assign" or inst.is_pseudo:
