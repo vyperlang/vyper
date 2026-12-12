@@ -133,8 +133,8 @@ def eval_and(lhs: ValueRange, rhs: ValueRange) -> ValueRange:
         # Range includes negative values, result could be [0, mask]
         return ValueRange.iv(0, mask)
 
-    # Bits above the highest possible input bit cannot survive the AND.
-    mask &= (1 << other.hi.bit_length()) - 1
+    # For non-negative ranges, the result is bounded by both the range
+    # maximum and the mask
     hi = min(other.hi, mask)
     return ValueRange.iv(0, hi)
 

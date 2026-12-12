@@ -647,6 +647,27 @@ def test_signextend_after_contradictory_asserts():
     _check_pre_post(pre, post)
 
 
+def test_conditional_failure_through_signextend():
+    # Replacing %y with %x would turn the guarded check into assert (xor x, x).
+    pre = """
+    main:
+        %x = source
+        %take = source
+        %neq = xor 1, %x
+        %one = iszero %neq
+        assert %one
+        jnz %take, @check, @other
+    check:
+        %y = signextend 0, %x
+        %diff = xor %x, %y
+        assert %diff
+        stop
+    other:
+        stop
+    """
+    _check_pre_post(pre, pre)
+
+
 def test_signextend_unwrapped_zero_byte_index_not_eliminated():
     # 2**256 wraps to byte index 0. It must not take the raw n >= 31 no-op path.
     zero_mod_uint256 = 2**256
@@ -972,6 +993,37 @@ def test_assert_operand_folded_via_comparison():
         sink %a
     """
 
+    _check_pre_post(pre, post)
+
+
+@pytest.mark.parametrize("opcode", ["assert", "assert_unreachable"])
+def test_conditional_check_uses_comparison_from_predecessor(opcode):
+    # The first check bounds x to [0, 255]. Preserve the comparison feeding
+    # the failing arm through iszero, and still fold the passing arm.
+    prefix = f"""
+    main:
+        %x = source
+        %take = source
+        %upper = shr 8, %x
+        %fits = iszero %upper
+        assert %fits
+        %small = gt 256, %x
+        jnz %take, @check, @other
+    check:
+        %ok = iszero %small
+        {opcode} %ok
+        stop
+    other:
+    """
+    pre = prefix + f"""
+        %fits_again = gt 512, %x
+        {opcode} %fits_again
+        stop
+    """
+    post = prefix + f"""
+        {opcode} 1
+        stop
+    """
     _check_pre_post(pre, post)
 
 

@@ -2,7 +2,7 @@ from vyper.utils import SizeLimits, int_bounds, int_log2, is_power_of_two, wrap2
 from vyper.venom.analysis.dfg import DFGAnalysis
 from vyper.venom.analysis.liveness import LivenessAnalysis
 from vyper.venom.analysis.variable_range import VariableRangeAnalysis
-from vyper.venom.analysis.variable_range.evaluators import eval_compare, eval_iszero
+from vyper.venom.analysis.variable_range.evaluators import eval_compare
 from vyper.venom.basicblock import (
     COMPARATOR_INSTRUCTIONS,
     IRInstruction,
@@ -45,6 +45,7 @@ class AlgebraicOptimizationPass(IRPass):
     def run_pass(self):
         self.dfg = self.analyses_cache.request_analysis(DFGAnalysis)
         self.range_analysis = self.analyses_cache.force_analysis(VariableRangeAnalysis)
+        self.conditional_failure_inputs = self._conditional_failure_inputs()
         self.updater = InstUpdater(self.dfg)
         self._handle_offset()
 
@@ -52,6 +53,30 @@ class AlgebraicOptimizationPass(IRPass):
         self._rewrite_all()
 
         self.analyses_cache.invalidate_analysis(LivenessAnalysis)
+
+    def _conditional_failure_inputs(self) -> set[IRVariable]:
+        # Ranges can prove a check fails *if reached*, even in a dead branch.
+        # Keep these checks dynamic so SCCP can decide reachability and still
+        # diagnose failures it can prove by constant propagation alone.
+        pending = [
+            inst
+            for bb in self.function.get_basic_blocks()
+            if bb is not self.function.entry
+            for inst in bb.instructions
+            if inst.opcode in ("assert", "assert_unreachable")
+            and self.range_analysis.get_range(inst.operands[0], inst).as_constant() == 0
+        ]
+        # Walk back once, including comparisons in predecessor blocks.
+        inputs: set[IRVariable] = set()
+        while pending:
+            for var in pending.pop().get_input_variables():
+                if var in inputs:
+                    continue
+                inputs.add(var)
+                producer = self.dfg.get_producing_instruction(var)
+                if producer is not None:
+                    pending.append(producer)
+        return inputs
 
     def _compute_iszero_targets(self) -> dict[IRVariable, tuple[IROperand, ...]]:
         targets: dict[IRVariable, tuple[IROperand, ...]] = {}
@@ -111,13 +136,6 @@ class AlgebraicOptimizationPass(IRPass):
             self.updater.update_operands(inst, replacements)
 
     def _rewrite_inst(self, inst: IRInstruction):
-        if inst.opcode == "jnz" and isinstance(inst.operands[0], IRVariable):
-            # Give SCCP the branch decision before it checks assertions in either arm.
-            cond = inst.operands[0]
-            is_zero = eval_iszero(self.range_analysis.get_range(cond, inst)).as_constant()
-            if is_zero is not None:
-                self.updater.update_operands(inst, {cond: IRLiteral(int(not is_zero))})
-            return
         if inst.num_outputs != 1:
             return
         if inst.is_volatile or inst.opcode == "assign" or inst.is_pseudo:
@@ -210,7 +228,7 @@ class AlgebraicOptimizationPass(IRPass):
         # range-based: if x is in the valid signed range for (n+1) bytes,
         # signextend is a no-op
         x_range = self.range_analysis.get_range(x_op, inst)
-        if x_range.is_top or x_range.is_empty:
+        if x_range.is_top or x_range.is_empty or inst.output in self.conditional_failure_inputs:
             return
         bits = 8 * (n + 1)
         if x_range.lo >= -(1 << (bits - 1)) and x_range.hi <= (1 << (bits - 1)) - 1:
@@ -380,6 +398,8 @@ class AlgebraicOptimizationPass(IRPass):
         b_range = self.range_analysis.get_range(operands[-2], inst)  # second in text
         result = eval_compare(opcode, a_range, b_range).as_constant()
         if result is not None:
+            if inst_out in self.conditional_failure_inputs:
+                return
             self.updater.mk_assign(inst, IRLiteral(result))
             return
 
