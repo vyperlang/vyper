@@ -125,7 +125,7 @@ class VariableRangeAnalysis(IRAnalysis):
 
             if inst.opcode in ("assert", "assert_unreachable"):
                 # Execution continues past either assertion only if its operand is nonzero.
-                self._apply_condition(inst.operands[0], True, env)
+                env = self._apply_condition(inst.operands[0], True, env)
                 continue
 
             if inst.opcode == "phi" or not inst.has_outputs:
