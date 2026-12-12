@@ -134,7 +134,7 @@ def test_assert_refines_only_its_continuation(opcode):
     assert analysis.get_range(x, fn.get_basic_block("join").instructions[0]).is_top
 
 
-@pytest.mark.parametrize("condition", ["lt %x, 5", "gt 5, %x", "%x"])
+@pytest.mark.parametrize("condition", ["lt %x, 5", "gt 5, %x", "eq %x, 5", "eq 5, %x", "%x"])
 def test_assert_after_impossible_assert_keeps_range_empty(condition):
     # No unsigned value is below zero, so %x has no possible value after the first
     # assertion. Asserting %c, a comparison or copy of %x, then has no bounds to narrow.

@@ -228,8 +228,9 @@ class VariableRangeAnalysis(IRAnalysis):
                     is_true = not is_true
                 operand = inst.operands[0]
                 continue
-            if inst.opcode == "eq":
-                return self._apply_eq(inst, is_true, state)
+            # Algebraic optimization also represents equality as iszero(xor(a, b)).
+            if (inst.opcode == "eq" and is_true) or (inst.opcode == "xor" and not is_true):
+                return self._apply_eq(inst, state)
             if inst.opcode in {"lt", "gt", "slt", "sgt"}:
                 return self._apply_compare(inst, is_true, state)
             if inst.opcode == "shr" and not is_true:
@@ -243,23 +244,12 @@ class VariableRangeAnalysis(IRAnalysis):
             break
         return state
 
-    def _apply_eq(self, inst: IRInstruction, is_true: bool, state: RangeState) -> RangeState:
-        lhs, rhs = inst.operands[-1], inst.operands[-2]
-        if not is_true:
-            return state
-
-        if isinstance(lhs, IRVariable) and isinstance(rhs, IRLiteral):
-            # Normalize literal to signed representation for range system
-            self._write_range(state, lhs, ValueRange.constant(wrap256(rhs.value, signed=True)))
-        elif isinstance(rhs, IRVariable) and isinstance(lhs, IRLiteral):
-            # Normalize literal to signed representation for range system
-            self._write_range(state, rhs, ValueRange.constant(wrap256(lhs.value, signed=True)))
-        elif isinstance(lhs, IRVariable) and isinstance(rhs, IRVariable):
-            lhs_range = state.get(lhs, ValueRange.top())
-            rhs_range = state.get(rhs, ValueRange.top())
-            new_range = lhs_range.intersect(rhs_range)
-            self._write_range(state, lhs, new_range)
-            self._write_range(state, rhs, new_range)
+    def _apply_eq(self, inst: IRInstruction, state: RangeState) -> RangeState:
+        lhs, rhs = inst.operands
+        common = _operand_range(lhs, state).intersect(_operand_range(rhs, state))
+        for operand in inst.operands:
+            if isinstance(operand, IRVariable):
+                self._write_range(state, operand, common)
         return state
 
     def _apply_compare(self, inst: IRInstruction, is_true: bool, state: RangeState) -> RangeState:

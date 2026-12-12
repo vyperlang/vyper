@@ -75,6 +75,39 @@ def foo(x: uint8) -> uint256:
         assert c.foo(x) == x - (x & 1)
 
 
+def test_equality_computed_before_assert(get_contract, tx_failed):
+    # The comparison predates the bound. Taking its equality edge would
+    # contradict the assertion, so the subtraction is unreachable.
+    code = """
+@external
+def foo(x: uint256) -> uint256:
+    high: bool = x == 300
+    assert x < 256
+    if not high:
+        return x
+    return 299 - x
+    """
+    c = get_contract(code)
+    for x in (0, 1, 255):
+        assert c.foo(x) == x
+    with tx_failed():
+        c.foo(256)
+
+
+def test_unreachable_equality_after_argument_clamp(get_contract):
+    code = """
+@external
+def foo(x: uint8) -> uint256:
+    y: uint256 = convert(x, uint256)
+    if y != 300:
+        return y
+    return y - 301
+    """
+    c = get_contract(code)
+    for x in (0, 1, 255):
+        assert c.foo(x) == x
+
+
 def test_single_branch_underflow_private(get_contract):
     code = """
 @internal
