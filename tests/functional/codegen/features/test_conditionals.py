@@ -89,6 +89,22 @@ def foo(x: uint8, take: bool) -> uint256:
         c.foo(128, True)
 
 
+def test_unreachable_underflow_after_ternary(get_contract):
+    # Folding the ternary selects zero, but the subtraction is unreachable.
+    code = """
+@external
+def f(x: uint8) -> uint256:
+    y: uint256 = convert(x, uint256)
+    if (y & 255) != y:
+        z: uint256 = 0 if y < 256 else 1
+        return z - 1
+    return y
+    """
+    c = get_contract(code)
+    for x in (0, 1, 255):
+        assert c.f(x) == x
+
+
 def test_single_branch_underflow_private(get_contract):
     code = """
 @internal

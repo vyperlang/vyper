@@ -981,6 +981,43 @@ def test_conditional_check_uses_comparison_from_predecessor():
     _check_pre_post(pre, post)
 
 
+def test_assertion_depends_on_branch_selecting_phi_input():
+    # Both comparisons follow from the width check. Only the second
+    # selects the value passed to the assertion.
+    prefix = """
+    main:
+        %x = source
+        %upper = shr 8, %x
+        %fits = iszero %upper
+        assert %fits
+    """
+    suffix = """
+    choose:
+        %small = gt 256, %x
+        jnz %small, @zero, @one
+    zero:
+        %a = 0
+        jmp @check
+    one:
+        %b = 1
+        jmp @check
+    check:
+        %result = phi @zero, %a, @one, %b
+        assert %result
+        stop
+    exit:
+        stop
+    """
+    pre = prefix + """
+        %enter = gt 512, %x
+        jnz %enter, @choose, @exit
+    """ + suffix
+    post = prefix + """
+        jnz 1, @choose, @exit
+    """ + suffix
+    _check_pre_post(pre, post)
+
+
 def test_lt_range_spans_boundary_from_nonneg_no_fold():
     """
     Range [0, 2^255] spans the unsigned boundary from the non-negative side.
