@@ -947,11 +947,10 @@ def test_assert_operand_folded_via_comparison():
     _check_pre_post(pre, post)
 
 
-@pytest.mark.parametrize("opcode", ["assert", "assert_unreachable"])
-def test_conditional_check_uses_comparison_from_predecessor(opcode):
-    # The first check bounds x to [0, 255]. Preserve the comparison feeding
-    # the failing arm through iszero, and still fold the passing arm.
-    prefix = f"""
+def test_conditional_check_uses_comparison_from_predecessor():
+    # The first check bounds x to [0, 255]. Only the failure inferred
+    # from that check must stay dynamic. The mask alone bounds y.
+    prefix = """
     main:
         %x = source
         %take = source
@@ -962,17 +961,21 @@ def test_conditional_check_uses_comparison_from_predecessor(opcode):
         jnz %take, @check, @other
     check:
         %ok = iszero %small
-        {opcode} %ok
+        assert %ok
         stop
     other:
+        %y = and 255, %x
     """
-    pre = prefix + f"""
+    pre = prefix + """
         %fits_again = gt 512, %x
-        {opcode} %fits_again
+        assert %fits_again
+        %large = lt 255, %y
+        assert %large
         stop
     """
-    post = prefix + f"""
-        {opcode} 1
+    post = prefix + """
+        assert 1
+        assert 0
         stop
     """
     _check_pre_post(pre, post)

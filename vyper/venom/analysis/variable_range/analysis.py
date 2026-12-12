@@ -46,7 +46,8 @@ class VariableRangeAnalysis(IRAnalysis):
     # after this many visits to a block, start applying widening
     WIDEN_THRESHOLD = 2
 
-    def analyze(self) -> None:
+    def analyze(self, *, refine_assertions: bool = True) -> None:
+        self._refine_assertions = refine_assertions
         self.cfg = self.analyses_cache.request_analysis(CFGAnalysis)
         self.dfg = self.analyses_cache.request_analysis(DFGAnalysis)
 
@@ -125,7 +126,7 @@ class VariableRangeAnalysis(IRAnalysis):
         for inst in bb.instructions:
             self._inst_entry_env[inst] = self._copy_state(env)
 
-            if inst.opcode in ("assert", "assert_unreachable"):
+            if self._refine_assertions and inst.opcode in ("assert", "assert_unreachable"):
                 self._apply_width_check(inst, env)
 
             if inst.opcode == "phi" or not inst.has_outputs:

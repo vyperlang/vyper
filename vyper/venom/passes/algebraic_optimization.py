@@ -45,7 +45,11 @@ class AlgebraicOptimizationPass(IRPass):
     def run_pass(self):
         self.dfg = self.analyses_cache.request_analysis(DFGAnalysis)
         self.range_analysis = self.analyses_cache.force_analysis(VariableRangeAnalysis)
-        self.conditional_failure_inputs = self._conditional_failure_inputs()
+        self._failing_check_inputs = self._collect_failing_check_inputs()
+        if self._failing_check_inputs:
+            # Keep the analysis with assertion facts in the shared cache.
+            self._ranges_without_asserts = VariableRangeAnalysis(self.analyses_cache, self.function)
+            self._ranges_without_asserts.analyze(refine_assertions=False)
         self.updater = InstUpdater(self.dfg)
         self._handle_offset()
 
@@ -54,14 +58,21 @@ class AlgebraicOptimizationPass(IRPass):
 
         self.analyses_cache.invalidate_analysis(LivenessAnalysis)
 
-    def _conditional_failure_inputs(self) -> set[IRVariable]:
-        # Ranges can prove a check fails *if reached*, even in a dead branch.
-        # Keep these checks dynamic so SCCP can decide reachability and still
-        # diagnose failures it can prove by constant propagation alone.
+    def _ranges_for(self, inst: IRInstruction) -> VariableRangeAnalysis:
+        if inst.output in self._failing_check_inputs:
+            return self._ranges_without_asserts
+        return self.range_analysis
+
+    def _collect_failing_check_inputs(self) -> set[IRVariable]:
+        if not self.range_analysis.asserted_ranges:
+            return set()
+
+        # A check may fail only if reached. For its inputs use the bounds
+        # independent of earlier assertions, so a successful width check
+        # cannot introduce a new static error in a conditional branch.
         pending = [
             inst
             for bb in self.function.get_basic_blocks()
-            if bb is not self.function.entry
             for inst in bb.instructions
             if inst.opcode in ("assert", "assert_unreachable")
             and self.range_analysis.get_range(inst.operands[0], inst).as_constant() == 0
@@ -227,8 +238,8 @@ class AlgebraicOptimizationPass(IRPass):
 
         # range-based: if x is in the valid signed range for (n+1) bytes,
         # signextend is a no-op
-        x_range = self.range_analysis.get_range(x_op, inst)
-        if x_range.is_top or x_range.is_empty or inst.output in self.conditional_failure_inputs:
+        x_range = self._ranges_for(inst).get_range(x_op, inst)
+        if x_range.is_top or x_range.is_empty:
             return
         bits = 8 * (n + 1)
         if x_range.lo >= -(1 << (bits - 1)) and x_range.hi <= (1 << (bits - 1)) - 1:
@@ -394,12 +405,11 @@ class AlgebraicOptimizationPass(IRPass):
 
         # Range-based comparison optimization: fold if the operand ranges
         # decide the comparison (literals are ranged as constants).
-        a_range = self.range_analysis.get_range(operands[-1], inst)  # first in text
-        b_range = self.range_analysis.get_range(operands[-2], inst)  # second in text
+        ranges = self._ranges_for(inst)
+        a_range = ranges.get_range(operands[-1], inst)  # first in text
+        b_range = ranges.get_range(operands[-2], inst)  # second in text
         result = eval_compare(opcode, a_range, b_range).as_constant()
         if result is not None:
-            if inst_out in self.conditional_failure_inputs:
-                return
             self.updater.mk_assign(inst, IRLiteral(result))
             return
 
