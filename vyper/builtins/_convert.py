@@ -225,6 +225,10 @@ def _signextend(expr, val, arg_typ):
         assert len(expr.value) == arg_typ.maxlen
         n_bits = arg_typ.maxlen * 8
 
+    if n_bits == 0:
+        # empty bytestring: there is no sign bit to extend
+        return 0
+
     return unsigned_to_signed(val, n_bits)
 
 
