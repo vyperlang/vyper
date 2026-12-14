@@ -1198,6 +1198,9 @@ def test_is_clobbered_between():
 def test_regression_with_non_dominant_basicblock_order(get_contract):
     """
     https://github.com/vyperlang/vyper/issues/5047
+    Error cause by stale mem phis which allowed
+    RedundantMemoryCopyForwardingPass to create
+    incorrect optimizations
     """
     code = """
 s: uint256[2]
@@ -1217,7 +1220,12 @@ def f() -> uint256:
     assert c.f() == 2
     
 @pytest.mark.hevm
-def test_copy_survives_source_write_across_two_joins():
+def test_stale_memory_phi_error():
+    """
+    Better look at the error from
+    test_regression_with_non_dominant_basicblock_order
+    to show the issue more closely
+    """
     code = """
     main:
         %src = alloca 64
