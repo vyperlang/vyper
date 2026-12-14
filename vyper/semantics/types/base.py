@@ -404,10 +404,13 @@ class VyperType:
 
 # Some fake type which is the supertype of all `self.type_`, see `is_subtype_of` in other types
 class _GenericTypeAcceptor(VyperType):
+    _equality_attrs = ("type_",)
+
     def __repr__(self):
         return f"GenericTypeAcceptor({self.type_})"
 
     def __init__(self, type_):
+        super().__init__()
         self.type_ = type_
 
     def is_subtype_of(self, other):
