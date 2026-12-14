@@ -331,6 +331,11 @@ class VyperType:
         """
         # TODO: tighten to
         # raise CompilerPanic(f"is_subtype_of not implemented for {self.__class__}")
+
+        # By definition `_GenericTypeAcceptor` is the supertype of all instance of its `type_`
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
+            return True
+
         return isinstance(self, type(other))
 
     def is_equivalent_to(self, other: VyperType) -> bool:
