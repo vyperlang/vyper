@@ -1,6 +1,7 @@
 import pytest
 
-from tests.venom_utils import parse_venom
+from tests.venom_utils import parse_venom, parse_from_basic_block
+from tests.hevm import hevm_check_venom_ctx
 from vyper.evm.address_space import MEMORY, STORAGE, AddrSpace
 from vyper.venom.analysis import BasePtrAnalysis, IRAnalysesCache, MemSSA
 from vyper.venom.analysis.mem_ssa import (
@@ -13,7 +14,7 @@ from vyper.venom.analysis.mem_ssa import (
 )
 from vyper.venom.basicblock import IRBasicBlock, IRLabel
 from vyper.venom.effects import Effects
-
+from vyper.venom.passes import RedundantMemoryCopyForwardingPass
 
 @pytest.fixture
 def dummy_mem_ssa():
@@ -1193,3 +1194,119 @@ def test_is_clobbered_between():
     )
     # an empty location is never clobbered
     assert mem_ssa.is_clobbered_between(read_p_first, [read_p_last], MemoryLocation.EMPTY) is False
+
+def test_regression_with_non_dominant_basicblock_order(get_contract):
+    """
+    https://github.com/vyperlang/vyper/issues/5047
+    """
+    code = """
+s: uint256[2]
+
+@external
+def f() -> uint256:
+    a: uint256[2] = [1, 2]
+    m: uint256[2] = self.s
+    b: uint256[2] = a
+    for i: uint256 in range(3):
+        a[1] = 5
+    m = self.s
+    return b[1]
+    """
+
+    c = get_contract(code)
+    assert c.f() == 2
+    
+@pytest.mark.hevm
+def test_copy_survives_source_write_across_two_joins():
+    code = """
+    main:
+        %src = alloca 64
+        %copy = alloca 64
+        %out = alloca 64
+        mstore %src, 2
+        mcopy %copy, %src, 64
+        %size = calldatasize
+        jnz %size, @other, @branch
+    branch:
+        %value = callvalue
+        jnz %value, @join, @write
+    write:
+        mstore %src, 5
+        jmp @join
+    join:
+        jmp @exit
+    other:
+        %tmp = alloca 64
+        mstore %tmp, 1
+        jmp @exit
+    exit:
+        ; the mem phi here had incorrect operands
+        ; because there was a posiblity that the
+        ; phi here is inserted before phi in the
+        ; join which resulted in having reachable
+        ; def in main bb (mcopy)
+        %result = mload %copy
+        mstore %out, %result
+        return %out, 32
+    """
+    orig = parse_from_basic_block(code)
+    ctx = parse_from_basic_block(code)
+    
+    fn = next(ctx.get_functions())
+    ac = IRAnalysesCache(fn)
+
+    # the error manifested after running Redundant mem copy forward
+    # which used the mem ssa that had incorrect information
+    RedundantMemoryCopyForwardingPass(ac, fn).run_pass()
+
+    hevm_check_venom_ctx(orig, ctx)
+
+    # same thing just switched  condition in main
+    # to be sure the order of eval of those branches does
+    # not matter
+    code = """
+    main:
+        %src = alloca 64
+        %copy = alloca 64
+        %out = alloca 64
+        mstore %src, 2
+        mcopy %copy, %src, 64
+        %size = calldatasize
+        ; here the codition is negated and
+        ; order in the condition switched
+        %tmp = iszero %size
+        jnz %tmp, @branch, @other
+    branch:
+        %value = callvalue
+        jnz %value, @join, @write
+    write:
+        mstore %src, 5
+        jmp @join
+    join:
+        jmp @exit
+    other:
+        %tmp = alloca 64
+        mstore %tmp, 1
+        jmp @exit
+    exit:
+        ; the mem phi here had incorrect operands
+        ; because there was a posiblity that the
+        ; phi here is inserted before phi in the
+        ; join which resulted in having reachable
+        ; def in main bb (mcopy)
+        %result = mload %copy
+        mstore %out, %result
+        return %out, 32
+    """
+    ctx = parse_from_basic_block(code)
+    
+    fn = next(ctx.get_functions())
+    ac = IRAnalysesCache(fn)
+
+    # the error manifested after running Redundant mem copy forward
+    # which used the mem ssa that had incorrect information
+    RedundantMemoryCopyForwardingPass(ac, fn).run_pass()
+
+    # comparing to original because the negation should
+    # not matter for the sematics
+    hevm_check_venom_ctx(orig, ctx)
