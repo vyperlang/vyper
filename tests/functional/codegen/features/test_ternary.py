@@ -929,3 +929,21 @@ def baz(t: bool) -> S:
     assert c.foo(test) == (empty_s if test else s)
     assert c.bar(test) == (s if test else empty_s)
     assert c.baz(test) == empty_s
+
+
+def test_ternary_self_address(get_contract, env):
+    code = """
+@external
+def address_test(t: bool, a: address) -> address:
+    return self if t else a
+
+@external
+def codesize_test(t: bool, a: address) -> uint256:
+    return (self if t else a).codesize
+    """
+    c = get_contract(code)
+    eoa = env.deployer
+    assert c.address_test(True, eoa) == c.address
+    assert c.address_test(False, eoa) == eoa
+    assert c.codesize_test(True, eoa) > 0
+    assert c.codesize_test(False, eoa) == 0
