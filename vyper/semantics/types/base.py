@@ -323,7 +323,7 @@ class VyperType:
     def is_subtype_of(self, other: VyperType) -> bool:
         """
         Check whether self <: other
-        In other words: "Can an expr of type <self> can be used where an <other> is expected ?"
+        In other words: "Can an expr of type <self> be used where an <other> is expected?"
 
         Must be true if self == other
 
@@ -341,7 +341,7 @@ class VyperType:
     def is_equivalent_to(self, other: VyperType) -> bool:
         """
         Check whether self =:= other
-        In other words are expressions of type <self> and <other> always interchangeable ?
+        In other words are expressions of type <self> and <other> always interchangeable?
 
         Never raises
 
