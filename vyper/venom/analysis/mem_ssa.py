@@ -246,7 +246,7 @@ class MemSSAAbstract(IRAnalysis):
         """
         for phi in self.memory_phis.values():
             new_ops = []
-            for op, bb in phi.operands:
+            for _, bb in phi.operands:
                 new_ops.append((self.get_exit_def(bb), bb))
             phi.operands = new_ops
 
