@@ -218,7 +218,10 @@ class MemSSAAbstract(IRAnalysis):
 
     def _insert_phi_nodes(self) -> None:
         """Insert phi nodes at appropriate points in the CFG"""
-        worklist = list(self.memory_defs.keys())
+        worklist = reversed([bb for bb in self.dom.dom_post_order if bb in self.memory_defs])
+        worklist = list(worklist)
+
+        # worklist = list(self.memory_defs.keys())
 
         while worklist:
             block = worklist.pop()
