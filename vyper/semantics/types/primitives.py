@@ -16,7 +16,7 @@ from vyper.exceptions import (
 )
 from vyper.utils import checksum_encode, int_bounds, is_checksum_encoded
 
-from .base import BottomT, VyperType
+from .base import VyperType, _GenericTypeAcceptor
 from .bytestrings import BytesT
 from .infinity import INF
 
@@ -126,11 +126,12 @@ class BytesM_T(_PrimT):
         if nibbles not in (nibbles.lower(), nibbles.upper()):
             raise InvalidLiteral(f"Cannot mix uppercase and lowercase for {self} literal", node)
 
-    def compare_type(self, other: VyperType) -> bool:
-        if isinstance(other, BottomT):
+    def is_subtype_of(self, other: VyperType) -> bool:
+
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
 
-        if not super().compare_type(other):
+        if not super().is_subtype_of(other):
             return False
         assert isinstance(other, BytesM_T)
 
@@ -320,13 +321,14 @@ class IntegerT(NumericT):
     def abi_type(self) -> ABIType:
         return ABI_GIntM(self.bits, self.is_signed)
 
-    def compare_type(self, other: VyperType) -> bool:
-        if isinstance(other, BottomT):
+    def is_subtype_of(self, other: VyperType) -> bool:
+
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
 
         # this function is performance sensitive
         # originally:
-        # if not super().compare_type(other):
+        # if not super().is_subtype_of(other):
         #    return False
         # return self.is_signed == other.is_signed and self.bits == other.bits
 
@@ -451,9 +453,11 @@ class AddressT(_PrimT):
 class SelfT(AddressT):
     _id = "self"
 
-    def compare_type(self, other):
-        if isinstance(other, BottomT):
+    def is_subtype_of(self, other):
+
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
+
         # compares true to AddressT
         # This checks if either is a subtype of the other, which doesn't seem correct
         return isinstance(other, type(self)) or isinstance(self, type(other))

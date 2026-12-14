@@ -18,46 +18,6 @@ from vyper.semantics.analysis.levenshtein_utils import get_levenshtein_error_sug
 from vyper.semantics.data_locations import DataLocation
 
 
-# Some fake type with an overridden `compare_type` which accepts any RHS
-# type of type `type_`
-class _GenericTypeAcceptor:
-    def __repr__(self):
-        return f"GenericTypeAcceptor({self.type_})"
-
-    def __init__(self, type_):
-        self.type_ = type_
-
-    def is_subtype_of(self, other):
-        return other.compare_type(self)
-
-    def is_supertype_of(self, other):
-        return self.compare_type(other)
-
-    def is_equivalent_to(self, other):
-        return self.compare_type(other) and other.compare_type(self)
-
-    @property
-    def has_wildcard(self):
-        return False
-
-    def compare_type(self, other):
-        if isinstance(other, BottomT):
-            return True
-
-        if isinstance(other, self.type_):
-            return True
-        # compare two GenericTypeAcceptors -- they are the same if the base
-        # type is the same
-        return isinstance(other, self.__class__) and other.type_ == self.type_
-
-    def to_dict(self):
-        # this shouldn't really appear in the AST type annotations, but it's
-        # there for certain string literals which don't have a known type. this
-        # should be fixed soon by improving type inference. for now just put
-        # *something* in the AST.
-        return {"generic": self.type_.typeclass}
-
-
 class VyperType:
     """
     Base class for vyper types.
@@ -351,100 +311,38 @@ class VyperType:
 
     def is_supertype_of(self, other: VyperType) -> bool:
         """
-        Compare this type object against another type object.
+        Check whether self >: other
+        see is_subtype_of for more details
 
-        Failed comparisons must return `False`, not raise an exception.
+        Never raises.
 
-        This method does *not* test for type equality, it is a type
-        checker function, it should have the meaning: "an expr of type
-        <other> can be assigned to an expr of type <self>."
-
-        DO NOT override this in subclasses, instead override compare_type
-
-        Arguments
-        ---------
-        other: VyperType
-            Another type object to be compared against this one.
-
-        Returns
-        -------
-        bool
-            Indicates if self is a supertype of other
+        DO NOT override in subclasses, instead override is_subtype_of
         """
-        return self.compare_type(other)
+        return other.is_subtype_of(self)
 
     def is_subtype_of(self, other: VyperType) -> bool:
         """
-        Compare this type object against another type object.
+        Check whether self <: other
+        In other words: "Can an expr of type <self> can be used where an <other> is expected ?"
 
-        Failed comparisons must return `False`, not raise an exception.
+        Must be true if self == other
 
-        This method does *not* test for type equality, it is a type
-        checker function, it should have the meaning: "an expr of type
-        <self> can be assigned to an expr of type <other>."
-
-        DO NOT override this in subclasses, instead override compare_type
-
-        Arguments
-        ---------
-        other: VyperType
-            Another type object to be compared against this one.
-
-        Returns
-        -------
-        bool
-            Indicates if self is a subtype of other.
+        Never raises.
         """
-        return other.is_supertype_of(self)
+        # TODO: tighten to
+        # raise CompilerPanic(f"is_subtype_of not implemented for {self.__class__}")
+        return isinstance(self, type(other))
 
     def is_equivalent_to(self, other: VyperType) -> bool:
         """
-        Compare this type object against another type object.
+        Check whether self =:= other
+        In other words are expressions of type <self> and <other> always interchangeable ?
 
-        Failed comparisons must return `False`, not raise an exception.
+        Never raises
 
-        This method does test for type equality, it is a type checker function, it should have
-        the meaning: "<self> and <other> can be used interchangeably"
-
-        DO NOT override this in subclasses, instead override compare_type
-
-        Arguments
-        ---------
-        other: VyperType
-            Another type object to be compared against this one.
-
-        Returns
-        -------
-        bool
-            Indicates if self is a subtype of other.
+        DO NOT override in subclasses, instead override is_subtype_of
         """
         return self.is_subtype_of(other) and self.is_supertype_of(other)
-
-    # TODO: Deprecate in favor of one of the clearer above methods
-    def compare_type(self, other: "VyperType") -> bool:
-        """
-        Compare this type object against another type object.
-
-        Failed comparisons must return `False`, not raise an exception.
-
-        This method does *not* test for type equality, it is a type
-        checker function, it should have the meaning: "an expr of type
-        <other> can be assigned to an expr of type <self>."
-
-        Arguments
-        ---------
-        other: VyperType
-            Another type object to be compared against this one.
-
-        Returns
-        -------
-        bool
-            Indicates if the types are equivalent.
-        """
-        if isinstance(other, BottomT):
-            return True
-
-        return isinstance(other, type(self))
 
     def fetch_call_return(self, node: vy_ast.Call) -> Optional["VyperType"]:
         """
@@ -504,6 +402,32 @@ class VyperType:
         raise UnknownAttribute(f"{repr(self)} has no member '{key}'.", node, hint=hint)
 
 
+# Some fake type which is the supertype of all `self.type_`, see `is_subtype_of` in other types
+class _GenericTypeAcceptor(VyperType):
+    def __repr__(self):
+        return f"GenericTypeAcceptor({self.type_})"
+
+    def __init__(self, type_):
+        self.type_ = type_
+
+    def is_subtype_of(self, other):
+        if not isinstance(self, type(other)):
+            return False
+
+        return other.type_ == self.type_
+
+    @property
+    def has_wildcard(self):
+        return False
+
+    def to_dict(self):
+        # this shouldn't really appear in the AST type annotations, but it's
+        # there for certain string literals which don't have a known type. this
+        # should be fixed soon by improving type inference. for now just put
+        # *something* in the AST.
+        return {"generic": self.type_.typeclass}
+
+
 class KwargSettings:
     # convenience class which holds metadata about how to process kwargs.
     # contains the `default` value for the kwarg as a python value, and a
@@ -534,6 +458,10 @@ class BottomT(VyperType):
         The ABI type corresponding to this type
         """
         raise InvalidOperation(f"`{self._id}` does not have an abi encoding")
+
+    def is_subtype_of(self, other):
+        # by definition of being the bottom type
+        return True
 
 
 class _Inf(VyperType):
