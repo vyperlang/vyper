@@ -1,7 +1,7 @@
 import pytest
 
-from tests.venom_utils import parse_venom, parse_from_basic_block
 from tests.hevm import hevm_check_venom_ctx
+from tests.venom_utils import parse_from_basic_block, parse_venom
 from vyper.evm.address_space import MEMORY, STORAGE, AddrSpace
 from vyper.venom.analysis import BasePtrAnalysis, IRAnalysesCache, MemSSA
 from vyper.venom.analysis.mem_ssa import (
@@ -15,6 +15,7 @@ from vyper.venom.analysis.mem_ssa import (
 from vyper.venom.basicblock import IRBasicBlock, IRLabel
 from vyper.venom.effects import Effects
 from vyper.venom.passes import RedundantMemoryCopyForwardingPass
+
 
 @pytest.fixture
 def dummy_mem_ssa():
@@ -1195,6 +1196,7 @@ def test_is_clobbered_between():
     # an empty location is never clobbered
     assert mem_ssa.is_clobbered_between(read_p_first, [read_p_last], MemoryLocation.EMPTY) is False
 
+
 def test_regression_with_non_dominant_basicblock_order(get_contract):
     """
     https://github.com/vyperlang/vyper/issues/5047
@@ -1218,7 +1220,8 @@ def f() -> uint256:
 
     c = get_contract(code)
     assert c.f() == 2
-    
+
+
 @pytest.mark.hevm
 def test_stale_memory_phi_error():
     """
@@ -1259,7 +1262,7 @@ def test_stale_memory_phi_error():
     """
     orig = parse_from_basic_block(code)
     ctx = parse_from_basic_block(code)
-    
+
     fn = next(ctx.get_functions())
     ac = IRAnalysesCache(fn)
 
@@ -1307,7 +1310,7 @@ def test_stale_memory_phi_error():
         return %out, 32
     """
     ctx = parse_from_basic_block(code)
-    
+
     fn = next(ctx.get_functions())
     ac = IRAnalysesCache(fn)
 
