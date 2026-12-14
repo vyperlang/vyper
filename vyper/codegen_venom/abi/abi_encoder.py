@@ -1,7 +1,7 @@
 """
 ABI encoding/decoding for Venom IR.
 
-Port of vyper/codegen/abi_encoder.py for direct AST-to-Venom codegen.
+Port of vyper/codegen_legacy/abi_encoder.py for direct AST-to-Venom codegen.
 
 The ABI encoding follows the Ethereum ABI spec:
 - Static types are encoded inline at fixed offsets
@@ -13,8 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from vyper.codegen.abi_encoder import abi_encoding_matches_vyper
-from vyper.codegen.core import is_tuple_like
+from vyper.codegen_shared.abi_utils import abi_encoding_matches_vyper, is_tuple_like
 from vyper.codegen_venom.layout import struct_member_offsets
 from vyper.exceptions import CompilerPanic
 from vyper.semantics.types import (
@@ -176,8 +175,9 @@ def abi_encode_value_to_buf(
     bufsz: int | None,
 ) -> IROperand:
     """
-    Encode the single value `arg_val` to ABI format at dst as a value of
-    `encode_type`, its own type.
+    Encode the single value `arg_val` to ABI format at dst. `encode_type` is
+    the type of the argument; `arg_val` can have narrower bounds than it,
+    which does not change the encoding.
 
     `bufsz` is the number of bytes available at dst (the allocation size
     minus any prefix before dst), or None for a runtime-sized buffer.
@@ -190,7 +190,7 @@ def abi_encode_value_to_buf(
 
     src = ctx.unwrap(arg_val)
     assert isinstance(src, IRVariable)
-    return _abi_encode_to_buf(ctx, dst, src, encode_type)
+    return _abi_encode_to_buf(ctx, dst, src, arg_val.typ)
 
 
 def abi_encode_values_to_buf(
