@@ -192,6 +192,7 @@ class MemSSAAbstract(IRAnalysis):
 
         # Second pass: insert phi nodes where needed
         self._insert_phi_nodes()
+        self._fixup_phis()
 
         # Third pass: connect all memory accesses to their reaching definitions
         self._connect_uses_to_defs()
@@ -218,10 +219,7 @@ class MemSSAAbstract(IRAnalysis):
 
     def _insert_phi_nodes(self) -> None:
         """Insert phi nodes at appropriate points in the CFG"""
-        worklist = reversed([bb for bb in self.dom.dom_post_order if bb in self.memory_defs])
-        worklist = list(worklist)
-
-        # worklist = list(self.memory_defs.keys())
+        worklist = list(self.memory_defs.keys())
 
         while worklist:
             block = worklist.pop()
@@ -236,6 +234,21 @@ class MemSSAAbstract(IRAnalysis):
                     self.next_id += 1
                     self.memory_phis[frontier] = phi
                     worklist.append(frontier)
+
+    def _fixup_phis(self):
+        """
+        After the phis are inserted it is possible that
+        at the time of the insert some predecessor did
+        not have inserted phi which should be the reachable
+        def for the phi which created incorrect phi
+        this methods goes through the existing phis
+        and fixes that.
+        """
+        for phi in self.memory_phis.values():
+            new_ops = []
+            for op, bb in phi.operands:
+                 new_ops.append((self.get_exit_def(bb), bb))
+            phi.operands = new_ops
 
     def _connect_uses_to_defs(self):
         """Connect memory uses to their reaching definitions"""
