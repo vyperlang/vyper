@@ -3,7 +3,7 @@ import pytest
 from tests.hevm import hevm_check_venom_ctx
 from tests.venom_utils import assert_ctx_eq, parse_from_basic_block, parse_venom
 from vyper.venom.analysis import IRAnalysesCache
-from vyper.venom.passes import MakeSSA,RedundantMemoryCopyForwardingPass
+from vyper.venom.passes import MakeSSA
 
 
 def _check_pre_post(pre, post):
@@ -355,3 +355,4 @@ def test_make_ssa_error():
         MakeSSA(ac, fn).run_pass()
         # RemoveUnusedVariablesPass(ac, fn).run_pass()
 
+    hevm_check_venom_ctx(ctx, post_ctx)
