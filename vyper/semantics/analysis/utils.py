@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import itertools
-from typing import TYPE_CHECKING, Any, Callable, Iterable, List
+from typing import TYPE_CHECKING, Any, Callable, Iterable, List, Optional
 
 from vyper import ast as vy_ast
 from vyper.exceptions import (
@@ -27,17 +27,14 @@ from vyper.semantics.data_locations import DataLocation
 from vyper.semantics.namespace import get_namespace
 from vyper.semantics.types.base import TYPE_T, BottomT, VyperType
 from vyper.semantics.types.bytestrings import BytesT, StringT
-
-if TYPE_CHECKING:
-    from vyper.semantics.types.module import ModuleT
-
-from typing import Optional
-
 from vyper.semantics.types.infinity import inf_max
 from vyper.semantics.types.primitives import AddressT, BoolT, BytesM_T, IntegerT
 from vyper.semantics.types.subscriptable import DArrayT, HashMapT, SArrayT, TupleT
 from vyper.utils import OrderedSet, int_to_fourbytes, is_checksum_encoded, no_nones, postcondition
 from vyper.warnings import Deprecation, vyper_warn
+
+if TYPE_CHECKING:
+    from vyper.semantics.types.module import ModuleT
 
 
 def _primitive_types():
