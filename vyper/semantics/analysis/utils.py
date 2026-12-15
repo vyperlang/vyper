@@ -648,36 +648,35 @@ def type_supremum(a: VyperType, b: VyperType, keep_wildcards: bool = False) -> O
         return SArrayT(value_type, a.length)
 
     if isinstance(a, TupleT):
-        if isinstance(b, TupleT):
-
-            if len(a.member_types) != len(b.member_types):
-                return None
-
-            member_types = tuple(
-                type_supremum(ma, mb, keep_wildcards=keep_wildcards)
-                for ma, mb in zip(a.member_types, b.member_types, strict=True)
-            )
-
-            if not no_nones(member_types):
-                return None
-
-            return TupleT(member_types)
-        else:
+        if not isinstance(b, TupleT):
             return None
+
+        if len(a.member_types) != len(b.member_types):
+            return None
+
+        member_types = tuple(
+            type_supremum(ma, mb, keep_wildcards=keep_wildcards)
+            for ma, mb in zip(a.member_types, b.member_types, strict=True)
+        )
+
+        if not no_nones(member_types):
+            return None
+
+        return TupleT(member_types)
 
     if isinstance(a, BytesT):
-        if isinstance(b, BytesT):
-            length = inf_max(a.length, b.length, keep_wildcards=keep_wildcards)
-            return BytesT(length)
-        else:
+        if not isinstance(b, BytesT):
             return None
 
+        length = inf_max(a.length, b.length, keep_wildcards=keep_wildcards)
+        return BytesT(length)
+
     if isinstance(a, StringT):
-        if isinstance(b, StringT):
-            length = inf_max(a.length, b.length, keep_wildcards=keep_wildcards)
-            return StringT(length)
-        else:
+        if not isinstance(b, StringT):
             return None
+
+        length = inf_max(a.length, b.length, keep_wildcards=keep_wildcards)
+        return StringT(length)
 
     assert not isinstance(a, HashMapT)
     assert not isinstance(b, HashMapT)
