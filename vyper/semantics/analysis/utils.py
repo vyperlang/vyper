@@ -28,7 +28,7 @@ from vyper.semantics.namespace import get_namespace
 from vyper.semantics.types.base import TYPE_T, BottomT, VyperType
 from vyper.semantics.types.bytestrings import BytesT, StringT
 from vyper.semantics.types.infinity import inf_max
-from vyper.semantics.types.primitives import AddressT, BoolT, BytesM_T, IntegerT
+from vyper.semantics.types.primitives import AddressT, BoolT, BytesM_T, IntegerT, SelfT
 from vyper.semantics.types.subscriptable import DArrayT, HashMapT, SArrayT, TupleT
 from vyper.utils import OrderedSet, int_to_fourbytes, is_checksum_encoded, no_nones, postcondition
 from vyper.warnings import Deprecation, vyper_warn
@@ -682,15 +682,27 @@ def type_supremum(a: VyperType, b: VyperType, keep_wildcards: bool = False) -> O
     assert not isinstance(a, HashMapT)
     assert not isinstance(b, HashMapT)
 
-    # Good enough for any type which does contain another type:
+    if isinstance(a, SelfT):
+        if a.is_subtype_of(b):
+            return b
+        else:
+            return None
 
-    if a.is_subtype_of(b):
-        return b
+    if isinstance(b, SelfT):
+        if b.is_subtype_of(a):
+            return a
+        else:
+            return None
 
-    if b.is_subtype_of(a):
+    # All remaining types have no non-trivial supertypes (a <: b iff a == b)
+
+    if a == b:
         return a
+    else:
+        assert not a.is_subtype_of(b)
+        assert not b.is_subtype_of(a)
 
-    return None
+        return None
 
 
 def get_common_types(
