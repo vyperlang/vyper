@@ -36,7 +36,7 @@ from typing import Optional
 from vyper.semantics.types.infinity import inf_max
 from vyper.semantics.types.primitives import AddressT, BoolT, BytesM_T, IntegerT
 from vyper.semantics.types.subscriptable import DArrayT, HashMapT, SArrayT, TupleT
-from vyper.utils import OrderedSet, int_to_fourbytes, is_checksum_encoded, no_nones
+from vyper.utils import OrderedSet, int_to_fourbytes, is_checksum_encoded, no_nones, postcondition
 from vyper.warnings import Deprecation, vyper_warn
 
 
@@ -668,6 +668,7 @@ def multitype_supremum(
     return multitype_supremum(list(common), *rest, keep_wildcards=keep_wildcards)
 
 
+@postcondition(lambda r, a, b, *_, **__: r is None or (a.is_subtype_of(r) and b.is_subtype_of(r)))
 def type_supremum(a: VyperType, b: VyperType, keep_wildcards: bool = False) -> Optional[VyperType]:
     """
     Returns the smallest type which is a supertype of `a` and `b`

@@ -71,7 +71,7 @@ def test_list_bound_inference_uses_linear_subtype_checks(
 
     monkeypatch.setattr(VyperType, "is_subtype_of", counted_compare)
     assert multitype_supremum(*branches) == widest
-    assert checks <= 3 * len(branches) * len(widest) ** 2
+    assert checks <= 5 * len(branches) * len(widest) ** 2
 
 
 def test_attribute(build_node, namespace):
