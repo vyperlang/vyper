@@ -612,7 +612,7 @@ def multitype_supremum(
 @postcondition(lambda r, a, b, *_, **__: r is None or (a.is_subtype_of(r) and b.is_subtype_of(r)))
 def type_supremum(a: VyperType, b: VyperType, keep_wildcards: bool = False) -> Optional[VyperType]:
     """
-    Returns the smallest type which is a supertype of `a` and `b`
+    Returns the smallest type which is a supertype of `a` and `b`, or `None` if none exist
 
     `keep_wildcards` decides whether we prefer wildcards or concrete values
     (since `... <= 4` and `4 <= ...` both `4` and `...` are valid unifications)
