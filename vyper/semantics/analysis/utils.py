@@ -36,7 +36,7 @@ from typing import Optional
 from vyper.semantics.types.infinity import inf_max
 from vyper.semantics.types.primitives import AddressT, BoolT, BytesM_T, IntegerT
 from vyper.semantics.types.subscriptable import DArrayT, HashMapT, SArrayT, TupleT
-from vyper.utils import OrderedSet, int_to_fourbytes, is_checksum_encoded
+from vyper.utils import OrderedSet, int_to_fourbytes, is_checksum_encoded, no_nones
 from vyper.warnings import Deprecation, vyper_warn
 
 
@@ -716,10 +716,10 @@ def type_supremum(a: VyperType, b: VyperType, keep_wildcards: bool = False) -> O
                 for ma, mb in zip(a.member_types, b.member_types, strict=True)
             )
 
-            if any(mt is None for mt in member_types):
+            if not no_nones(member_types):
                 return None
 
-            return TupleT(member_types)  # type: ignore[arg-type]
+            return TupleT(member_types)
         else:
             return None
 
