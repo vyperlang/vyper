@@ -604,37 +604,6 @@ def get_expr_info(node: vy_ast.ExprNode, allow_type_exprs: bool = False) -> Expr
     return node._expr_info
 
 
-def _finite_lengths(
-    typ: VyperType, path: tuple[int, ...] = ()
-) -> Iterable[tuple[tuple[int, ...], int]]:
-    """Yield (position, bound) for finite sequence lengths in an operand type."""
-    if isinstance(typ, (SArrayT, DArrayT, BytesT, StringT)) and isinstance(typ.length, int):
-        yield path, typ.length
-    if isinstance(typ, (SArrayT, DArrayT)):
-        yield from _finite_lengths(typ.value_type, (*path, -1))  # array element
-    elif isinstance(typ, TupleT):
-        for i, member in enumerate(typ.member_types):
-            yield from _finite_lengths(member, (*path, i))
-
-
-def _required_lengths(
-    operands: dict[object, VyperType], branches: set[frozenset[object]]
-) -> dict[tuple[int, ...], int]:
-    lengths = {k: dict(_finite_lengths(t)) for k, t in operands.items()}
-    if not any(lengths.values()):
-        return {}
-    required: dict[tuple[int, ...], int] = {}
-    for branch in branches:
-        options = (lengths[k] for k in branch)
-        common = next(options)
-        # An operand imposes a minimum only where all its alternatives do.
-        for option in options:
-            common = {path: min(n, option[path]) for path, n in common.items() if path in option}
-        for path, n in common.items():
-            required[path] = max(required.get(path, 0), n)
-    return required
-
-
 def multitype_supremum(
     *multitypes: List[VyperType], keep_wildcards: bool = False
 ) -> List[VyperType]:
