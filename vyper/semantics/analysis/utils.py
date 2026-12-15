@@ -277,10 +277,11 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
     def visit_IfExp(self, node):
         validate_expected_type(node.test, BoolT())
 
-        types_list = self._common_operand_types((node.body, node.orelse))
+        then_t = self.visit(node.body)
+        else_t = self.visit(node.orelse)
+
+        types_list = multitype_supremum(then_t, else_t, keep_wildcards=self.keep_wildcards)
         if not types_list:
-            then_t = self.visit(node.body)
-            else_t = self.visit(node.orelse)
             raise TypeMismatch(f"Dislike types: {then_t[0]} and {else_t[0]}", node)
 
         return types_list
@@ -292,7 +293,7 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
             # can't have an empty SArrayT
             return [DArrayT(BottomT(), 0)]
 
-        types_list = self._common_operand_types(node.elements)
+        types_list = get_common_types(*node.elements, keep_wildcards=self.keep_wildcards)
 
         if len(types_list) > 0:
             count = len(node.elements)
@@ -301,25 +302,6 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
             ret.extend([DArrayT(t, count) for t in types_list])
             return ret
         raise InvalidLiteral("Array contains multiple, incompatible types", node)
-
-    def _common_operand_types(self, operands):
-        branches = [self.visit(node) for node in operands]
-        common = multitype_supremum(*branches, keep_wildcards=self.keep_wildcards)
-        if common or self.keep_wildcards:
-            return common
-
-        # A nested aggregate may already have fixed a wildcard using only
-        # its own siblings. Recover those candidates while keeping the
-        # concrete bounds that the nested expression must still satisfy.
-        alternatives = []
-        for node in operands:
-            if isinstance(node, (vy_ast.IfExp, vy_ast.List, vy_ast.Tuple)):
-                types = get_possible_types_from_node(node, keep_wildcards=True)
-                if any(t.has_wildcard for t in types):
-                    alternatives.append(types)
-        if alternatives:
-            return multitype_supremum(*branches, *alternatives)
-        return common
 
     def visit_Name(self, node):
         # variable name, e.g. `foo`
@@ -716,7 +698,9 @@ def type_supremum(a: VyperType, b: VyperType, keep_wildcards: bool = False) -> O
     return None
 
 
-def get_common_types(*nodes: vy_ast.VyperNode, filter_fn: Callable = None) -> List[VyperType]:
+def get_common_types(
+    *nodes: vy_ast.VyperNode, filter_fn: Callable = None, keep_wildcards: bool = False
+) -> List[VyperType]:
     # this function is a performance hotspot
     """
     Return a list of common possible types between one or more nodes.
@@ -734,7 +718,11 @@ def get_common_types(*nodes: vy_ast.VyperNode, filter_fn: Callable = None) -> Li
         List of zero or more `BaseType` objects.
     """
 
-    common_types = multitype_supremum(*(get_possible_types_from_node(node) for node in nodes))
+    multitypes = (
+        get_possible_types_from_node(node, keep_wildcards=keep_wildcards) for node in nodes
+    )
+
+    common_types = multitype_supremum(*multitypes, keep_wildcards=keep_wildcards)
 
     if filter_fn is not None:
         common_types = [i for i in common_types if filter_fn(i)]
