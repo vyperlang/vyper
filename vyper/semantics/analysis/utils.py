@@ -594,11 +594,9 @@ def multitype_supremum(
     (see `ExprVisitor._annotation_type`).
     """
 
-    mt_count = len(multitypes)
+    assert len(multitypes) >= 1
 
-    assert mt_count >= 1
-
-    if mt_count == 1:
+    if len(multitypes) == 1:
         return multitypes[0]
 
     left, right, *rest = multitypes
