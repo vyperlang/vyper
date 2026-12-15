@@ -585,13 +585,13 @@ def multitype_supremum(
     *multitypes: List[VyperType], keep_wildcards: bool = False
 ) -> List[VyperType]:
     """
-    Find common supertypes across lists of possible operand types.
+    Multitype extension of type_supremum, in other words:
 
-    When an operand has a wildcard, consider bounds from every operand
-    before choosing between equivalent supertypes. Prefer fixed bounds from
-    the common supertypes. With `keep_wildcards`, keep wildcard positions
-    from the matching operands so the expected type can supply their bounds
-    (see `ExprVisitor._annotation_type`).
+    Returns a multitype which contains all types which are the supremum
+    of taking one type from each given multitype.
+
+    `keep_wildcards` decides whether we prefer wildcards or concrete values
+    (since `... <= 4` and `4 <= ...` both `4` and `...` are valid unifications)
     """
 
     assert len(multitypes) >= 1
