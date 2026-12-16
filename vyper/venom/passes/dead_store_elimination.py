@@ -1,7 +1,7 @@
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from vyper.evm.address_space import MEMORY, STORAGE, TRANSIENT, AddrSpace
-from vyper.utils import OrderedSet
 from vyper.venom.analysis import BasePtrAnalysis, CFGAnalysis, DFGAnalysis, ReachableAnalysis
 from vyper.venom.analysis.mem_ssa import MemoryDef, mem_ssa_type_factory
 from vyper.venom.basicblock import IRBasicBlock, IRInstruction
@@ -10,6 +10,15 @@ from vyper.venom.passes.base_pass import InstUpdater, IRPass
 
 if TYPE_CHECKING:
     from vyper.venom.memory_location import MemoryLocation
+
+
+@dataclass(frozen=True)
+class _WalkPoint:
+    bb: IRBasicBlock
+    start_index: int
+    # whether the walk passed the dynamic allocation of the store's
+    # location again since the store
+    allocation_reran: bool
 
 
 class DeadStoreElimination(IRPass):
@@ -67,18 +76,6 @@ class DeadStoreElimination(IRPass):
         memory access before read.
         """
         query_loc = query_def.loc
-        worklist: OrderedSet[IRBasicBlock] = OrderedSet()
-
-        # blocks not to visit
-        visited: OrderedSet[IRBasicBlock] = OrderedSet()
-
-        # for the first block, we start from the instruction after mem_def.inst
-        next_inst_idx = query_def.inst.parent.instructions.index(query_def.inst) + 1
-
-        # we don't add this to visited because in the case of a loop
-        # (bb is reachable from itself), we want to be able to visit it again
-        # starting from instruction 0.
-        worklist.add(query_def.inst.parent)
 
         # short circuit since the empty
         # write is noop
@@ -120,11 +117,30 @@ class DeadStoreElimination(IRPass):
         # original slow path that handles the clobers
         # by other writes into location that may alias
         # query location
+
+        # a dynamic allocation returns a new region each time it runs (e.g.
+        # on each loop iteration). a pointer with a single base always holds
+        # the region of its allocation's latest run, so a write to the same
+        # location covers query_def's bytes only until the walk passes the
+        # allocation again.
+        alloca = query_loc.alloca
+        dynamic_alloca_inst = alloca.inst if alloca is not None and alloca.is_dynamic else None
+
+        # for the first block, we start from the instruction after mem_def.inst.
+        # in the case of a loop (bb is reachable from itself), the block is
+        # visited again from instruction 0, which is a different _WalkPoint.
+        start_bb = query_def.inst.parent
+        start_index = start_bb.instructions.index(query_def.inst) + 1
+        worklist = [_WalkPoint(start_bb, start_index, allocation_reran=False)]
+        visited: set[_WalkPoint] = set()
+
         while len(worklist) > 0:
-            bb = worklist.pop()
+            point = worklist.pop()
+            allocation_reran = point.allocation_reran
 
             clobbered = False
-            for inst in bb.instructions[next_inst_idx:]:
+            for inst in point.bb.instructions[point.start_index :]:
+                allocation_reran |= inst is dynamic_alloca_inst
                 # Check if the instruction reads from the memory location
                 # If so, the memory definition is used.
                 mem_use = self.mem_ssa.get_memory_use(inst)
@@ -137,7 +153,7 @@ class DeadStoreElimination(IRPass):
                 # and it clobbers the memory definition. In this case,
                 # we continue to the next block already in the worklist.
                 mem_def = self.mem_ssa.get_memory_def(inst)
-                if mem_def is not None:
+                if mem_def is not None and not allocation_reran:
                     write_loc = mem_def.loc
                     if write_loc.completely_contains(query_loc):
                         clobbered = True
@@ -151,12 +167,11 @@ class DeadStoreElimination(IRPass):
 
             # Otherwise, we add the block's offsprings to the worklist.
             # for all successor blocks, start from the 0'th instruction
-            next_inst_idx = 0
-            outs = self.cfg.cfg_out(bb)
-            for out in outs:
-                if out not in visited:
-                    visited.add(out)
-                    worklist.add(out)
+            for out in self.cfg.cfg_out(point.bb):
+                succ = _WalkPoint(out, 0, allocation_reran=allocation_reran)
+                if succ not in visited:
+                    visited.add(succ)
+                    worklist.append(succ)
 
         return False
 
