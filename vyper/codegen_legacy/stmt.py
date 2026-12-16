@@ -63,14 +63,16 @@ class Stmt:
         dst = self._get_target(self.stmt.target)
 
         # a dynarray literal is written item by item into `dst`, and a
-        # complex `dst` is evaluated once, before the items. if the items
-        # contain calls (which can revert or have side effects), stage
-        # them first so that the value is still evaluated before the target.
+        # complex `dst` is evaluated once, before the items. if the items or
+        # the target contain calls (which can revert or have side effects),
+        # stage the items first so that the value is still evaluated before
+        # the target.
+        has_call = any(x.contains_self_call or x.contains_risky_call for x in (src, dst))
         stage_literal = (
             isinstance(src.typ, DArrayT)
             and src.value == "multi"
             and dst._optimized.is_complex_ir
-            and (src.contains_self_call or src.contains_risky_call)
+            and has_call
         )
 
         ret = ["seq"]

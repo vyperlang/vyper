@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 import pytest
 
+from tests.evm_backends.base_env import ExecutionReverted
 from tests.utils import check_precompile_asserts, decimal_to_int
 from vyper.compiler import compile_code
 from vyper.compiler.settings import OptimizationLevel
@@ -3769,6 +3770,53 @@ def foo():
     c = get_contract(code)
     c.foo()
     assert [log.args.x for log in get_logs(c, "E")] == [2, 1]
+
+
+call_in_target = [
+    # storage target
+    """
+rows: HashMap[uint256, DynArray[uint256, 2]]
+
+@external
+def foo(j: uint256, k: uint256):
+    self.rows[self.check(j)] = [self.arr[k]]
+    """,
+    # memory target
+    """
+@external
+def foo(j: uint256, k: uint256):
+    rows: DynArray[uint256, 2][3] = empty(DynArray[uint256, 2][3])
+    rows[self.check(j)] = [self.arr[k]]
+    """,
+    # nested literal
+    """
+rows: HashMap[uint256, DynArray[DynArray[uint256, 2], 2]]
+
+@external
+def foo(j: uint256, k: uint256):
+    self.rows[self.check(j)] = [[self.arr[k]]]
+    """,
+]
+
+
+@pytest.mark.parametrize("code", call_in_target)
+def test_dynarray_literal_evaluated_before_target_call(get_contract, code):
+    # a call in the target must not run before the items of the literal:
+    # the out of bounds read in the value reverts first
+    code = """
+arr: DynArray[uint256, 3]
+
+@internal
+def check(x: uint256) -> uint256:
+    if x > 2:
+        raise "target failed"
+    return x
+    """ + code
+
+    c = get_contract(code)
+    with pytest.raises(ExecutionReverted) as e:
+        c.foo(5, 5)
+    assert "target failed" not in str(e.value)
 
 
 def test_zero_length_dynarray_return_arg(get_contract):
