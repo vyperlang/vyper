@@ -290,8 +290,8 @@ class DArrayT(_SequenceT):
 
         from vyper.semantics.types.function import MemberFunctionT
 
-        self.add_member("append", MemberFunctionT(self, "append", [self.value_type], None, True))
-        self.add_member("pop", MemberFunctionT(self, "pop", [], self.value_type, True))
+        self.add_member("append", MemberFunctionT(self, "append", (self.value_type,), None, True))
+        self.add_member("pop", MemberFunctionT(self, "pop", (), self.value_type, True))
         # `extend` requires a concrete destination length, so it is resolved
         # lazily in `get_member()` below: bounded receivers get the member
         # type, unbounded receivers a targeted error.
@@ -315,7 +315,7 @@ class DArrayT(_SequenceT):
 
             # `extend` accepts a DynArray of any length for the same value type
             any_length = DArrayT(self.value_type, INF)
-            return MemberFunctionT(self, "extend", [any_length], None, True)
+            return MemberFunctionT(self, "extend", (any_length,), None, True)
 
         if key not in self.members and is_bounded_length(self.length):
             namespace = {**self.members, "extend": None}
