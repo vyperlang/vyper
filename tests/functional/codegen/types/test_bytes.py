@@ -432,3 +432,32 @@ def foo() -> Bytes[{n}]:
     """
     c = get_contract(code, override_opt_level=opt)
     assert c.foo() == data
+
+
+@pytest.mark.parametrize("typ", ["Bytes", "String"])
+@pytest.mark.parametrize("n", [32, 33])
+def test_assign_target_evaluated_once(get_contract, typ, n):
+    # GH issue 4071: the target is evaluated once, before the length word is
+    # written, so reading the target's own length in the index is not
+    # affected by the write.
+    val = "b'hello'" if typ == "Bytes" else "'hello'"
+    code = f"""
+m: HashMap[uint256, {typ}[{n}]]
+
+@external
+def storage() -> ({typ}[{n}], {typ}[{n}]):
+    self.m[len(self.m[0])] = {val}
+    return self.m[0], self.m[5]
+
+@external
+def memory() -> ({typ}[{n}], {typ}[{n}]):
+    e: {typ}[{n}] = empty({typ}[{n}])
+    xs: DynArray[{typ}[{n}], 6] = [e, e, e, e, e, e]
+    xs[len(xs[0])] = {val}
+    return xs[0], xs[5]
+    """
+    c = get_contract(code)
+    hello = b"hello" if typ == "Bytes" else "hello"
+    empty_ = b"" if typ == "Bytes" else ""
+    assert c.storage() == (hello, empty_)
+    assert c.memory() == (hello, empty_)

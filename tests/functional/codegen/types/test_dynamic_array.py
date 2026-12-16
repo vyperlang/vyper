@@ -3583,10 +3583,11 @@ def foo():
     assert logs[0].args.data == expected
 
 
-def test_double_eval_pop(get_contract, experimental_codegen):
-    # GH issue #4072
-    code = """
-m: HashMap[uint256, String[33]]
+@pytest.mark.parametrize("n", [32, 33])
+def test_double_eval_pop(get_contract, n):
+    # GH issue #4072, #4071
+    code = f"""
+m: HashMap[uint256, String[{n}]]
 
 @external
 def foo() -> uint256:
@@ -3595,15 +3596,79 @@ def foo() -> uint256:
     return len(x)
 """
 
-    if not experimental_codegen:
-        # legacy codegen evaluates the `pop()` twice, which emits the
-        # `pop_dynarray` unique symbol twice.
-        with pytest.raises(CompilerPanic):
-            get_contract(code)
-        return
-
     c = get_contract(code)
     assert c.foo() == 15
+
+
+def test_double_eval_pop_dynarray_target(get_contract):
+    # GH issue 4071: `x.pop()` in the target runs once
+    code = """
+d: DynArray[DynArray[uint256, 1], 1]
+
+@external
+def foo() -> DynArray[uint256, 2]:
+    self.d = [[0]]
+    x: DynArray[uint256, 2] = [0, 0]
+    self.d[x.pop()] = [1]
+    return x
+"""
+
+    c = get_contract(code)
+    assert c.foo() == [0]
+
+
+def test_dynarray_assign_target_evaluated_once(get_contract):
+    # GH issue 4071: the target is evaluated once, before any item is
+    # written, so reading the target's own items in the index is not
+    # affected by the write.
+    code = """
+lists: HashMap[uint256, DynArray[uint256, 4]]
+
+@external
+def storage_literal() -> (DynArray[uint256, 4], DynArray[uint256, 4]):
+    self.lists[0] = [0]
+    self.lists[self.lists[0][0]] = [5, 6]
+    return self.lists[0], self.lists[5]
+
+@external
+def storage_copy(v: DynArray[uint256, 4]) -> (DynArray[uint256, 4], DynArray[uint256, 4]):
+    self.lists[0] = [0]
+    self.lists[self.lists[0][0]] = v
+    return self.lists[0], self.lists[5]
+
+@external
+def memory_literal() -> (DynArray[uint256, 4], DynArray[uint256, 4]):
+    xs: DynArray[uint256, 4][6] = empty(DynArray[uint256, 4][6])
+    xs[0] = [0]
+    xs[xs[0][0]] = [5, 6]
+    return xs[0], xs[5]
+"""
+
+    c = get_contract(code)
+    assert c.storage_literal() == ([5, 6], [])
+    assert c.storage_copy([5, 6]) == ([5, 6], [])
+    assert c.memory_literal() == ([5, 6], [])
+
+
+def test_dynarray_assign_value_evaluated_before_target(get_contract):
+    # evaluating the target once must not move it before the value
+    code = """
+lists: DynArray[uint256, 4][6]
+i: uint256
+
+@internal
+def f() -> DynArray[uint256, 4]:
+    self.i = 3
+    return [7, 8]
+
+@external
+def foo() -> (DynArray[uint256, 4], DynArray[uint256, 4]):
+    self.lists[self.i] = self.f()
+    return self.lists[0], self.lists[3]
+"""
+
+    c = get_contract(code)
+    assert c.foo() == ([], [7, 8])
 
 
 def test_zero_length_dynarray_return_arg(get_contract):
