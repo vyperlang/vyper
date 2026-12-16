@@ -7,6 +7,7 @@ from vyper.compiler.settings import get_global_settings
 from vyper.exceptions import CompilerPanic, StaticAssertionException
 from vyper.utils import OrderedSet
 from vyper.venom.analysis import CFGAnalysis, DFGAnalysis, IRAnalysesCache, LivenessAnalysis
+from vyper.venom.analysis.variable_range import VariableRangeAnalysis
 from vyper.venom.basicblock import (
     IRBasicBlock,
     IRInstruction,
@@ -69,13 +70,41 @@ class SCCP(IRPass):
         self.dfg = self.analyses_cache.request_analysis(DFGAnalysis)
         self.cfg = self.analyses_cache.request_analysis(CFGAnalysis)
         self.cfg_dirty = False
+        self._branch_ranges: VariableRangeAnalysis | None = None
 
         self._calculate_sccp(self.fn.entry)
+        # A check can be false in a block that constant propagation alone
+        # cannot rule out. Recheck reachability before reporting the failure.
+        if self._has_failing_assert():
+            # The cache is keyed by analysis class. Keep these stronger
+            # bounds local so other passes still see ordinary ranges.
+            ranges = VariableRangeAnalysis(self.analyses_cache, self.fn)
+            ranges.analyze(refine_assertions=True)
+            if ranges.asserted_ranges:
+                self._branch_ranges = ranges
+                self._calculate_sccp(self.fn.entry)
         self._propagate_constants()
         if self.cfg_dirty:
             self.analyses_cache.invalidate_analysis(CFGAnalysis)
         self.analyses_cache.invalidate_analysis(DFGAnalysis)
         self.analyses_cache.invalidate_analysis(LivenessAnalysis)
+
+    def _has_failing_assert(self) -> bool:
+        settings = get_global_settings()
+        if settings and settings.disable_static_exceptions:
+            return False
+        return any(self._eval_from_lattice(op) == IRLiteral(0) for op in self._assert_operands)
+
+    def _branch_value(self, inst: IRInstruction) -> LatticeItem:
+        cond = inst.operands[0]
+        value = self._eval_from_lattice(cond)
+        # A condition can be constant here but unknown at other use sites.
+        # Use the range only for this edge, leaving the SSA lattice alone.
+        if self._branch_ranges is not None and not isinstance(value, IRLiteral):
+            known = self._branch_ranges.get_range(cond, inst).as_constant()
+            if known is not None:
+                return IRLiteral(known)
+        return value
 
     def _calculate_sccp(self, entry: IRBasicBlock):
         """
@@ -89,6 +118,7 @@ class SCCP(IRPass):
         for updating the IR with the constant values.
         """
         self.cfg_in_exec = {bb: OrderedSet() for bb in self.fn.get_basic_blocks()}
+        self._assert_operands: set[IROperand] = set()
 
         dummy = IRBasicBlock(IRLabel("__dummy_start"), self.fn)
         self.work_list.append(FlowWorkItem(dummy, entry))
@@ -187,11 +217,15 @@ class SCCP(IRPass):
             out = self._eval_from_lattice(inst.operands[0])
             self._set_lattice(inst.output, out)
             self._add_ssa_work_items(inst)
+        elif opcode in ("assert", "assert_unreachable"):
+            # Only executable blocks are visited. Check these values once
+            # the lattice has converged, since a phi may still change.
+            self._assert_operands.add(inst.operands[0])
         elif opcode == "jmp":
             target = self.fn.get_basic_block(inst.operands[0].value)
             self.work_list.append(FlowWorkItem(inst.parent, target))
         elif opcode == "jnz":
-            lat = self._eval_from_lattice(inst.operands[0])
+            lat = self._branch_value(inst)
 
             if lat in (LatticeEnum.BOTTOM, LatticeEnum.TOP):
                 for out_bb in self.cfg.cfg_out(inst.parent):
@@ -301,7 +335,7 @@ class SCCP(IRPass):
         case of jumps and asserts as needed.
         """
         if inst.opcode == "jnz":
-            lat = self._eval_from_lattice(inst.operands[0])
+            lat = self._branch_value(inst)
 
             if isinstance(lat, IRLiteral):
                 if lat.value == 0:
