@@ -1175,6 +1175,8 @@ class MemberFunctionT(VyperType):
         return_type: the return type of this method. ex. None
     """
 
+    _equality_attrs = ("underlying_type", "name", "arg_types", "return_type", "is_modifying")
+
     typeclass = "member_function"
     _is_callable = True
 
