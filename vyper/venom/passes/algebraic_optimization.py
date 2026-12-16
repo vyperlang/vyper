@@ -1,4 +1,4 @@
-from vyper.utils import SizeLimits, int_bounds, int_log2, is_power_of_two, wrap256
+from vyper.utils import EIP_170_LIMIT, SizeLimits, int_bounds, int_log2, is_power_of_two, wrap256
 from vyper.venom.analysis.dfg import DFGAnalysis
 from vyper.venom.analysis.liveness import LivenessAnalysis
 from vyper.venom.analysis.variable_range import VariableRangeAnalysis
@@ -336,9 +336,14 @@ class AlgebraicOptimizationPass(IRPass):
     def _handle_offset(self):
         for bb in self.function.get_basic_blocks():
             for inst in bb.instructions:
+                # `offset` is assembled as a fixed two-byte push of
+                # `label + literal`. immutable offsets are below the
+                # immutables cap (EIP_170_LIMIT); a larger literal is not
+                # an in-bounds read and keeps the runtime `add`.
                 if (
                     inst.opcode == "add"
                     and self._is_lit(inst.operands[0])
+                    and 0 <= inst.operands[0].value < EIP_170_LIMIT
                     and isinstance(inst.operands[1], IRLabel)
                 ):
                     inst.opcode = "offset"

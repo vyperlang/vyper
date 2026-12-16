@@ -195,6 +195,27 @@ def get_idx_two() -> uint256:
     assert c.get_idx_two() == values[2]
 
 
+def test_dynarray_immutable_constant_index_out_of_bounds(get_contract, tx_failed):
+    # the constant index folds into the code offset of the read; it must
+    # still compile (to a bounds check that fails at run time)
+    code = """
+my_list: immutable(DynArray[uint256, 3])
+
+@deploy
+def __init__():
+    self.my_list = [1, 2, 3]
+
+@view
+@external
+def foo() -> uint256:
+    i: uint256 = 5000
+    return self.my_list[i]
+    """
+    c = get_contract(code)
+    with tx_failed():
+        c.foo()
+
+
 def test_nested_dynarray_immutable_2(get_contract):
     code = """
 my_list: immutable(DynArray[DynArray[uint256, 3], 3])
