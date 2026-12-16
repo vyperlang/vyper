@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from vyper.venom.analysis import IRAnalysesCache
 from vyper.venom.analysis.variable_range import VariableRangeAnalysis
 from vyper.venom.analysis.variable_range.evaluators import eval_sdiv, eval_smod
@@ -7,11 +9,11 @@ from vyper.venom.analysis.variable_range.value_range import SIGNED_MAX, SIGNED_M
 from vyper.venom.parser import parse_venom
 
 
-def _analyze(source: str):
+def _analyze(source: str, *, refine_assertions: bool = False):
     ctx = parse_venom(source)
     fn = next(iter(ctx.functions.values()))
     analyses = IRAnalysesCache(fn)
-    analysis = analyses.request_analysis(VariableRangeAnalysis)
+    analysis = analyses.request_analysis(VariableRangeAnalysis, refine_assertions=refine_assertions)
     return analysis, fn
 
 
@@ -106,6 +108,100 @@ def test_eq_branch_sets_constant():
     rng = analysis.get_range(x_var, use_inst)
     assert rng.lo == 5
     assert rng.hi == 5
+
+
+@pytest.mark.parametrize("opcode", ["assert", "assert_unreachable"])
+def test_assert_refines_only_its_continuation(opcode):
+    analysis, fn = _analyze(
+        f"""
+        function test {{
+        entry:
+            %x = source
+            %take = source
+            jnz %take, @check, @join
+        check:
+            %upper = shr 8, %x
+            %ok = iszero %upper
+            {opcode} %ok
+            jmp @join
+        join:
+            stop
+        }}
+        """,
+        refine_assertions=True,
+    )
+    x = fn.entry.instructions[0].output
+    _, _, guard, jump = fn.get_basic_block("check").instructions
+    assert analysis.get_range(x, guard).is_top
+    assert analysis.get_range(x, jump) == ValueRange.iv(0, 255)
+    assert analysis.get_range(x, fn.get_basic_block("join").instructions[0]).is_top
+
+
+@pytest.mark.parametrize("condition", ["lt %x, 5", "gt 5, %x"])
+def test_unsigned_comparison_on_empty_range(condition):
+    analysis, fn = _analyze(
+        f"""
+        function test {{
+        entry:
+            %x = source
+            %upper = shr 8, %x
+            %fits = iszero %upper
+            assert %fits
+            %large = gt %x, 255
+            jnz %large, @dead, @exit
+        dead:
+            %c = {condition}
+            jnz %c, @small, @exit
+        small:
+            stop
+        exit:
+            stop
+        }}
+        """,
+        refine_assertions=True,
+    )
+    x = fn.entry.instructions[0].output
+    assert analysis.get_range(x, fn.get_basic_block("small").instructions[0]).is_empty
+
+
+@pytest.mark.parametrize("bits", [0, 1, 7, 8, 160, 248, 255, 256, 2**256 - 1])
+def test_zero_right_shift_refines_input(bits):
+    analysis, fn = _analyze(
+        f"""
+        function test {{
+        entry:
+            %x = source
+            %upper = shr {bits}, %x
+            %fits = iszero %upper
+            assert %fits
+            stop
+        }}
+        """,
+        refine_assertions=True,
+    )
+    x, _, _, guard, stop = fn.entry.instructions
+    expected = ValueRange.iv(0, (1 << bits) - 1) if bits < 256 else ValueRange.top()
+    assert analysis.get_range(x.output, guard).is_top
+    assert analysis.get_range(x.output, stop) == expected
+
+
+def test_zero_right_shift_with_unknown_shift_keeps_input_range():
+    analysis, fn = _analyze(
+        """
+        function test {
+        entry:
+            %x = source
+            %bits = source
+            %upper = shr %bits, %x
+            %fits = iszero %upper
+            assert %fits
+            stop
+        }
+        """,
+        refine_assertions=True,
+    )
+    x = fn.entry.instructions[0].output
+    assert analysis.get_range(x, fn.entry.instructions[-1]).is_top
 
 
 def test_lt_boundary_zero_true_branch_is_bottom():
@@ -1777,6 +1873,42 @@ def test_signextend_then_unsigned_comparison():
     # Actually the analysis may return TOP or a wider range due to sign boundary issues
     # The key thing is soundness - if we get a narrow range, it should be correct
     assert under_range.hi <= 199 or under_range.is_top
+
+
+@pytest.mark.parametrize("op, start", [("sub", 10), ("add", 245)])
+def test_widening_bounds_checked_loop_visits(op, start):
+    # The check bounds the back edge to [0, 255]. Each trip through the
+    # analysis can tighten one endpoint by one, even for a short loop.
+    analysis, fn = _analyze(
+        f"""
+        function test {{
+        entry:
+            %initial = {start}
+            jmp @loop
+        loop:
+            %x = phi @entry, %initial, @body, %next
+            %again = source
+            jnz %again, @body, @exit
+        body:
+            %next = {op} %x, 1
+            %upper = shr 8, %next
+            %fits = iszero %upper
+            assert %fits
+            jmp @loop
+        exit:
+            stop
+        }}
+        """,
+        refine_assertions=True,
+    )
+    loop = fn.get_basic_block("loop")
+    assert analysis._visit_count[loop] <= analysis.WIDEN_THRESHOLD + 2
+    x = loop.instructions[0].output
+    rng = analysis.get_range(x, loop.instructions[-1])
+    if op == "sub":
+        assert rng.lo == 0 and start <= rng.hi <= 255
+    else:
+        assert 0 <= rng.lo <= start and rng.hi == 255
 
 
 def test_loop_counter_bounds():
