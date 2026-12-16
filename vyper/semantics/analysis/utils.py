@@ -29,7 +29,7 @@ from vyper.semantics.types.base import TYPE_T, BottomT, VyperType
 from vyper.semantics.types.bytestrings import BytesT, StringT
 from vyper.semantics.types.infinity import inf_max
 from vyper.semantics.types.primitives import AddressT, BoolT, BytesM_T, IntegerT, SelfT
-from vyper.semantics.types.subscriptable import DArrayT, HashMapT, SArrayT, TupleT
+from vyper.semantics.types.subscriptable import DArrayT, SArrayT, TupleT
 from vyper.utils import OrderedSet, int_to_fourbytes, is_checksum_encoded, no_nones, postcondition
 from vyper.warnings import Deprecation, vyper_warn
 
@@ -677,9 +677,6 @@ def type_supremum(a: VyperType, b: VyperType, keep_wildcards: bool = False) -> O
 
         length = inf_max(a.length, b.length, keep_wildcards=keep_wildcards)
         return StringT(length)
-
-    assert not isinstance(a, HashMapT)
-    assert not isinstance(b, HashMapT)
 
     if isinstance(a, SelfT):
         if a.is_subtype_of(b):
