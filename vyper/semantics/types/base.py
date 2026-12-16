@@ -479,6 +479,7 @@ INF_T = _Inf()
 
 
 class _VoidType(VyperType):
+    _equality_attrs = ()
     _id = "(void)"
 
 
@@ -496,6 +497,9 @@ def map_void(typ: Optional[VyperType]) -> VyperType:
 # position, ex. constructors (events, interfaces and structs), and also
 # certain builtins which take types as parameters
 class TYPE_T(VyperType):
+
+    _equality_attrs = ("typedef",)
+
     def __init__(self, typedef):
         super().__init__()
 
@@ -506,6 +510,7 @@ class TYPE_T(VyperType):
         # Constructor calls cannot mutate state
         return False
 
+    # TODO: Refactor away using _equality_attrs
     def to_dict(self):
         return {"type_t": self.typedef.to_dict()}
 
