@@ -3604,6 +3604,7 @@ def test_double_eval_pop_dynarray_target(get_contract):
     # GH issue 4071: `x.pop()` in the target runs once
     code = """
 d: DynArray[DynArray[uint256, 1], 1]
+m: HashMap[uint256, DynArray[DynArray[uint256, 2], 2]]
 
 @external
 def foo() -> DynArray[uint256, 2]:
@@ -3611,10 +3612,17 @@ def foo() -> DynArray[uint256, 2]:
     x: DynArray[uint256, 2] = [0, 0]
     self.d[x.pop()] = [1]
     return x
+
+@external
+def bar(v: DynArray[DynArray[uint256, 2], 2]) -> uint256:
+    x: DynArray[uint256, 3] = [7, 0, 0]
+    self.m[x.pop()] = v
+    return len(x)
 """
 
     c = get_contract(code)
     assert c.foo() == [0]
+    assert c.bar([[5], [6]]) == 2
 
 
 def test_dynarray_assign_target_evaluated_once(get_contract):
@@ -3623,6 +3631,7 @@ def test_dynarray_assign_target_evaluated_once(get_contract):
     # affected by the write.
     code = """
 lists: HashMap[uint256, DynArray[uint256, 4]]
+nested: HashMap[uint256, DynArray[DynArray[uint256, 2], 2]]
 
 @external
 def storage_literal() -> (DynArray[uint256, 4], DynArray[uint256, 4]):
@@ -3642,12 +3651,21 @@ def memory_literal() -> (DynArray[uint256, 4], DynArray[uint256, 4]):
     xs[0] = [0]
     xs[xs[0][0]] = [5, 6]
     return xs[0], xs[5]
+
+@external
+def storage_loop(
+    v: DynArray[DynArray[uint256, 2], 2]
+) -> (DynArray[DynArray[uint256, 2], 2], DynArray[DynArray[uint256, 2], 2]):
+    self.nested[0] = [[0]]
+    self.nested[self.nested[0][0][0]] = v
+    return self.nested[0], self.nested[5]
 """
 
     c = get_contract(code)
     assert c.storage_literal() == ([5, 6], [])
     assert c.storage_copy([5, 6]) == ([5, 6], [])
     assert c.memory_literal() == ([5, 6], [])
+    assert c.storage_loop([[5], [6]]) == ([[5], [6]], [])
 
 
 def test_dynarray_assign_value_evaluated_before_target(get_contract):
