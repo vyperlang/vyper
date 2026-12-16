@@ -95,7 +95,7 @@ class _BytestringT(VyperType):
         if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
 
-        if not super().is_subtype_of(other):
+        if not isinstance(other, type(self)):
             return False
 
         return is_smaller(self.length, other.length)

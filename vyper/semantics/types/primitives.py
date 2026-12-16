@@ -131,9 +131,8 @@ class BytesM_T(_PrimT):
         if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
 
-        if not super().is_subtype_of(other):
+        if not isinstance(other, type(self)):
             return False
-        assert isinstance(other, BytesM_T)
 
         return self.m == other.m
 
@@ -328,8 +327,8 @@ class IntegerT(NumericT):
 
         # this function is performance sensitive
         # originally:
-        # if not super().is_subtype_of(other):
-        #    return False
+        # if not isinstance(other, type(self)):
+        #     return False
         # return self.is_signed == other.is_signed and self.bits == other.bits
 
         return (  # noqa: E721
