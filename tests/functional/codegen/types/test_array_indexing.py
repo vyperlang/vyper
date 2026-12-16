@@ -621,9 +621,7 @@ def foo() -> DynArray[uint256, 5]:
     assert c.foo() == []
 
 
-def test_subscript_tuple_with_empty_list_keeps_sibling_type(get_contract):
-    # only the `Never` of the selected element is filled in: selecting the
-    # first tuple must leave the six-byte value in the second one alone
+def test_subscript_list_of_tuples_with_empty_list(get_contract):
     code = """
 @external
 def first() -> (DynArray[uint256, 5], Bytes[6]):
@@ -637,3 +635,25 @@ def nth(i: uint256) -> (DynArray[uint256, 5], Bytes[6]):
     assert c.first() == ([], b"hello")
     assert c.nth(0) == ([], b"hello")
     assert c.nth(1) == ([], b"world!")
+
+
+def test_subscript_tuple_literal_with_two_empty_lists(get_contract):
+    code = """
+@external
+def foo() -> DynArray[uint256, 5]:
+    return ([], [])[0]
+    """
+    c = get_contract(code)
+    assert c.foo() == []
+
+
+def test_len_subscript_empty_list_literal(get_contract, tx_failed):
+    code = """
+@external
+def foo(i: uint256) -> uint256:
+    return len([[]][i])
+    """
+    c = get_contract(code)
+    assert c.foo(0) == 0
+    with tx_failed():
+        c.foo(1)

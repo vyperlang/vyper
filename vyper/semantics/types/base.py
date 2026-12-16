@@ -4,7 +4,7 @@ from functools import cached_property
 from typing import Any, Dict, Optional, Tuple, TypeGuard, Union
 
 from vyper import ast as vy_ast
-from vyper.abi_types import ABIType
+from vyper.abi_types import ABI_Never, ABIType
 from vyper.ast.identifiers import validate_identifier
 from vyper.exceptions import (
     CompilerPanic,
@@ -528,12 +528,15 @@ class BottomT(VyperType):
     _id = "Never"  # see python's typing.Never
     _equality_attrs = ()
 
+    # no value has this type, so a value of it takes up no space and its
+    # encoding is never executed. this is enough for `[]`, whose layout
+    # and abi encoding (a zero length word) do not depend on the element
+    # type.
+    size_in_bytes = 0
+
     @property
     def abi_type(self) -> ABIType:
-        """
-        The ABI type corresponding to this type
-        """
-        raise InvalidOperation(f"`{self._id}` does not have an abi encoding")
+        return ABI_Never()
 
 
 class _Inf(VyperType):

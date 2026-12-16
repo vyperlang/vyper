@@ -6,7 +6,7 @@ from hexbytes import HexBytes
 import vyper.ir.compile_ir as compile_ir
 from tests.utils import ZERO_ADDRESS
 from vyper.compiler import compile_code
-from vyper.exceptions import InvalidOperation, StructureException
+from vyper.exceptions import StructureException
 from vyper.ir.compile_ir import DATA_ITEM, PUSH, PUSHLABEL, DataHeader, Label
 from vyper.utils import EIP_170_LIMIT, ERC5202_PREFIX, checksum_encode, keccak256
 
@@ -731,15 +731,22 @@ def create_(target: address):
     assert d.deployed() == 1
 
 
-def test_create_from_blueprint_empty_ctor_args_untyped():
+def test_create_from_blueprint_empty_ctor_args_untyped(get_contract, deploy_blueprint_for):
     code = """
-@external
-def foo() -> address:
-    return create_from_blueprint(msg.sender, [])
+n: public(uint256)
+
+@deploy
+def __init__(xs: DynArray[uint256, 3]):
+    self.n = len(xs) + 1
     """
-    with pytest.raises(InvalidOperation) as excinfo:
-        compile_code(code)
-    assert excinfo.value.message == "`Never` does not have an abi encoding"
+    deployer_code = """
+@external
+def foo(target: address) -> address:
+    return create_from_blueprint(target, [])
+    """
+    f, FooContract = deploy_blueprint_for(code)
+    d = get_contract(deployer_code)
+    assert FooContract(d.foo(f.address)).n() == 1
 
 
 def test_create_copy_of_complex_kwargs(get_contract, env):
@@ -821,15 +828,27 @@ def test_create_copy_with_dynamic_salt(target: address, nonce: uint256) -> addre
     assert env.get_code(created) == target_bytecode
 
 
-def test_raw_create_empty_ctor_args_untyped():
-    code = """
+def test_raw_create_empty_ctor_args_untyped(get_contract, env):
+    to_deploy_code = """
+@deploy
+def __init__(xs: DynArray[uint256, 3]):
+    assert len(xs) == 0
+
 @external
-def foo() -> address:
-    return raw_create(b"", [])
+def foo() -> uint256:
+    return 7
     """
-    with pytest.raises(InvalidOperation) as excinfo:
-        compile_code(code)
-    assert excinfo.value.message == "`Never` does not have an abi encoding"
+    out = compile_code(to_deploy_code, output_formats=["bytecode", "bytecode_runtime"])
+    initcode = bytes.fromhex(out["bytecode"].removeprefix("0x"))
+    runtime = bytes.fromhex(out["bytecode_runtime"].removeprefix("0x"))
+
+    deployer_code = f"""
+@external
+def deploy() -> address:
+    return raw_create({initcode}, [])
+    """
+    deployer = get_contract(deployer_code)
+    assert env.get_code(deployer.deploy()) == runtime
 
 
 def test_raw_create(get_contract, env):

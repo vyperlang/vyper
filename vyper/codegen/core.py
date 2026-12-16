@@ -1062,6 +1062,11 @@ def make_setter(left, right, hi=None):
     # sanity check that there is a bound if there is dirty read risk
     assert (hi is not None) == _dirty_read_risk(right)
 
+    # no value has type `Never` (e.g. the elements of `[]`), so this copy
+    # is unreachable and there is nothing to do.
+    if isinstance(right.typ, BottomT):
+        return IRnode.from_list(["seq"])
+
     # For types which occupy just one word we can use single load/store
     if left.typ._is_prim_word:
         enc = right.encoding  # unwrap_location butchers encoding

@@ -2354,7 +2354,12 @@ class Expr:
         # === Pack Arguments ===
         # Store method ID at buf (right-aligned in 32-byte word, so selector at buf+28)
         # Method ID = first 4 bytes of keccak256(signature)
-        abi_signature = fn_type.name + args_tuple_t.abi_type.selector_name()
+        # the selector comes from the declared types, like the callee's: an
+        # argument can have a subtype whose abi type has no name, e.g.
+        # `[[]][i]` (`Never[]`), and wildcard lengths do not show up in
+        # selector names
+        kwargs = fn_type.keyword_args[: len(arg_vals) - fn_type.n_positional_args]
+        abi_signature = fn_type.abi_signature_for_kwargs(kwargs)
         method_id = util.method_id_int(abi_signature)
         b.mstore(buf_ptr, IRLiteral(method_id))
 

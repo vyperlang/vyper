@@ -436,6 +436,33 @@ def foo(ensure_tuple: bool) -> Bytes[96]:
     assert c.foo(True) == expected_output
 
 
+@pytest.mark.parametrize(
+    "typ", ["uint256", "bool", "address", "Bytes[4]", "String[5]", "DynArray[uint256, 3]"]
+)
+def test_abi_encode_empty_list(get_contract, typ):
+    # `[]` has element type `Never`; its encoding must not depend on it
+    code = f"""
+@external
+def typed() -> Bytes[1024]:
+    x: DynArray[{typ}, 4] = []
+    return abi_encode(x, ensure_tuple=False)
+
+@external
+def literal() -> Bytes[1024]:
+    return abi_encode([], ensure_tuple=False)
+
+@external
+def subscript(i: uint256) -> Bytes[1024]:
+    return abi_encode([[]][i], ensure_tuple=False)
+    """
+    c = get_contract(code)
+
+    expected = b"\x00" * 32
+    assert c.typed() == expected
+    assert c.literal() == expected
+    assert c.subscript(0) == expected
+
+
 def test_abi_encode_no_args():
     code = """
 @external

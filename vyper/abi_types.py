@@ -1,4 +1,4 @@
-from vyper.exceptions import InvalidABIType
+from vyper.exceptions import InvalidABIType, InvalidOperation
 from vyper.semantics.types.infinity import is_bounded_length
 from vyper.utils import ceil32
 
@@ -113,6 +113,23 @@ class ABI_BytesM(ABIType):
 
     def selector_name(self):
         return f"bytes{self.m_bytes}"
+
+    def is_complex_type(self):
+        return False
+
+
+# the abi type of `Never`. no value has type `Never`, so it is never encoded;
+# it only shows up as the element type of `[]`, which is encoded as a zero
+# length word whatever its element type.
+class ABI_Never(ABIType):
+    def is_dynamic(self):
+        return False
+
+    def static_size(self):
+        return 0
+
+    def selector_name(self):
+        raise InvalidOperation("`Never` does not have an abi encoding")
 
     def is_complex_type(self):
         return False
