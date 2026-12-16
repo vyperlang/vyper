@@ -3689,6 +3689,88 @@ def foo() -> (DynArray[uint256, 4], DynArray[uint256, 4]):
     assert c.foo() == ([], [7, 8])
 
 
+literal_before_target = [
+    # storage target, out of bounds index
+    """
+rows: DynArray[uint256, 2][3]
+
+@external
+def foo(i: uint256, x: uint256):
+    self.rows[i] = [self.check(x)]
+    """,
+    """
+rows: DynArray[uint256, 2][3]
+
+@external
+def foo(i: uint256, x: uint256):
+    self.rows[i] = [1, self.check(x)]
+    """,
+    # memory target, out of bounds index
+    """
+@external
+def foo(i: uint256, x: uint256):
+    rows: DynArray[uint256, 2][3] = empty(DynArray[uint256, 2][3])
+    rows[i] = [self.check(x)]
+    """,
+    # nested literal
+    """
+rows: DynArray[DynArray[uint256, 2], 2][3]
+
+@external
+def foo(i: uint256, x: uint256):
+    self.rows[i] = [[self.check(x)]]
+    """,
+]
+
+
+@pytest.mark.parametrize("code", literal_before_target)
+def test_dynarray_literal_evaluated_before_target(get_contract, tx_failed, code):
+    # the items of a literal must still be evaluated before the target,
+    # so the revert from the value wins over the target's bounds check
+    code = """
+@internal
+def check(x: uint256) -> uint256:
+    if x > 2:
+        raise "value failed"
+    return x
+    """ + code
+
+    c = get_contract(code)
+    with tx_failed(exc_text="value failed"):
+        c.foo(5, 5)
+
+
+@pytest.mark.parametrize("value", ["[self.val()]", "[[self.val()]]"])
+def test_dynarray_literal_side_effects_before_target(get_contract, get_logs, value):
+    typ = "DynArray[uint256, 2]"
+    if value.startswith("[["):
+        typ = f"DynArray[{typ}, 2]"
+    code = f"""
+event E:
+    x: uint256
+
+m: HashMap[uint256, {typ}]
+
+@internal
+def ix() -> uint256:
+    log E(x=1)
+    return 0
+
+@internal
+def val() -> uint256:
+    log E(x=2)
+    return 7
+
+@external
+def foo():
+    self.m[self.ix()] = {value}
+    """
+
+    c = get_contract(code)
+    c.foo()
+    assert [log.args.x for log in get_logs(c, "E")] == [2, 1]
+
+
 def test_zero_length_dynarray_return_arg(get_contract):
     code = """
 @external

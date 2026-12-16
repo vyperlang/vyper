@@ -62,8 +62,19 @@ class Stmt:
         src = Expr(self.stmt.value, self.context).ir_node
         dst = self._get_target(self.stmt.target)
 
+        # a dynarray literal is written item by item into `dst`, and a
+        # complex `dst` is evaluated once, before the items. if the items
+        # contain calls (which can revert or have side effects), stage
+        # them first so that the value is still evaluated before the target.
+        stage_literal = (
+            isinstance(src.typ, DArrayT)
+            and src.value == "multi"
+            and dst._optimized.is_complex_ir
+            and (src.contains_self_call or src.contains_risky_call)
+        )
+
         ret = ["seq"]
-        if potential_overlap(dst, src):
+        if potential_overlap(dst, src) or stage_literal:
             # there is overlap between the lhs and rhs, and the type is
             # complex - i.e., it spans multiple words. for safety, we
             # copy to a temporary buffer before copying to the destination.
