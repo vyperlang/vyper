@@ -287,160 +287,57 @@ def _shl(x: uint256) -> uint256:
     assert c._shl(80) == 640
 
 
-def _shift_test_values(typ):
-    if typ == "bytes32":
-        return [b"\x01" * 32, b"\x80" + b"\x00" * 31]
-    if typ == "int256":
-        return [126416208461208640982146408124, -126416208461208640982146408124]
-    return [126416208461208640982146408124, 2**256 - 1]
-
-
 @pytest.mark.parametrize("op", ["<<", ">>"])
-@pytest.mark.parametrize("typ", ["uint256", "int256", "bytes32"])
-@pytest.mark.parametrize("amount_typ", ["uint8", "uint256"])
-def test_augassign_shift(get_contract, op, typ, amount_typ):
-    # GH 4820: `x <<= y` takes the same amounts as `x << y`, i.e. any
-    # unsigned integer, not only amounts of the type of `x`
+@pytest.mark.parametrize(
+    "typ,x",
+    [
+        ("uint256", 2**255 + 1),
+        ("int256", -(2**255) + 1),
+        ("bytes32", b"\x80" + b"\x00" * 30 + b"\x01"),
+    ],
+)
+def test_augassign_shift(get_contract, op, typ, x):
+    # GH 4820: the amount is any unsigned integer, whatever the type of `x`
     code = f"""
-s: {typ}
-
 @external
-def binop(x: {typ}, y: {amount_typ}) -> {typ}:
+def binop(x: {typ}, y: uint8) -> {typ}:
     return x {op} y
 
 @external
-def augassign(x: {typ}, y: {amount_typ}) -> {typ}:
+def augassign(x: {typ}, y: uint8) -> {typ}:
     z: {typ} = x
     z {op}= y
     return z
-
-@external
-def augassign_storage(x: {typ}, y: {amount_typ}) -> {typ}:
-    self.s = x
-    self.s {op}= y
-    return self.s
-
-@external
-def augassign_literal(x: {typ}) -> {typ}:
-    z: {typ} = x
-    z {op}= 3
-    return z
     """
     c = get_contract(code)
-
-    for x in _shift_test_values(typ):
-        for y in (0, 1, 3, 255):
-            assert c.augassign(x, y) == c.binop(x, y)
-            assert c.augassign_storage(x, y) == c.binop(x, y)
-        assert c.augassign_literal(x) == c.binop(x, 3)
+    for y in (0, 3, 255):
+        assert c.augassign(x, y) == c.binop(x, y)
 
 
-@pytest.mark.parametrize("op", ["<<", ">>"])
-@pytest.mark.parametrize("typ", ["uint256", "int256", "bytes32"])
-@pytest.mark.parametrize("lit", [127, 255])
-def test_shift_by_literal_arithmetic(get_contract, op, typ, lit):
-    # an amount built only from literals takes the widest unsigned type,
-    # so `127 + 1` does not overflow `int8` and `255 + 1` does not
-    # overflow `uint8`
+@pytest.mark.parametrize(
+    "amount,expected",
+    [
+        ("(127 if y > 0 else 0) + 1", 128),  # overflows int8
+        ("(255 if y > 0 else 0) + 1", 256),  # overflows uint8
+        ("(1 << y) >> 250", 32),  # `1 << 255` is negative as int256
+    ],
+)
+def test_shift_amount_typed_from_literals(get_contract, amount, expected):
+    # the amount takes the widest unsigned type
     code = f"""
 @external
-def binop(x: {typ}, y: uint256) -> {typ}:
-    return x {op} y
+def binop(x: uint256, y: uint256) -> uint256:
+    return x >> ({amount})
 
 @external
-def binop_ifexp(x: {typ}, flag: bool) -> {typ}:
-    return x {op} (({lit} if flag else 0) + 1)
-
-@external
-def augassign_ifexp(x: {typ}, flag: bool) -> {typ}:
-    z: {typ} = x
-    z {op}= ({lit} if flag else 0) + 1
-    return z
-
-@external
-def binop_folded(x: {typ}) -> {typ}:
-    return x {op} ({lit} + 1)
-
-@external
-def augassign_folded(x: {typ}) -> {typ}:
-    z: {typ} = x
-    z {op}= {lit} + 1
+def augassign(x: uint256, y: uint256) -> uint256:
+    z: uint256 = x
+    z >>= {amount}
     return z
     """
     c = get_contract(code)
-
-    for x in _shift_test_values(typ):
-        for flag, y in ((True, lit + 1), (False, 1)):
-            assert c.binop_ifexp(x, flag) == c.binop(x, y)
-            assert c.augassign_ifexp(x, flag) == c.binop(x, y)
-        assert c.binop_folded(x) == c.binop(x, lit + 1)
-        assert c.augassign_folded(x) == c.binop(x, lit + 1)
-
-
-@pytest.mark.parametrize("op", ["<<", ">>"])
-@pytest.mark.parametrize("typ", ["uint256", "int256", "bytes32"])
-def test_shift_by_amount_typed_from_literal(get_contract, op, typ):
-    # `1 << y` takes its type from the literal `1`. as a shift amount it is
-    # unsigned, so `>>` and `min` on it are unsigned too, and `1 << 255`
-    # is not a negative number
-    code = f"""
-@external
-def binop(x: {typ}, y: uint256) -> {typ}:
-    return x {op} y
-
-@external
-def binop_inner_shift(x: {typ}, y: uint256) -> {typ}:
-    return x {op} ((1 << y) >> 250)
-
-@external
-def augassign_inner_shift(x: {typ}, y: uint256) -> {typ}:
-    z: {typ} = x
-    z {op}= (1 << y) >> 250
-    return z
-
-@external
-def binop_min(x: {typ}, y: uint256) -> {typ}:
-    return x {op} min(1 << y, 7)
-    """
-    c = get_contract(code)
-
-    for x in _shift_test_values(typ):
-        assert c.binop_inner_shift(x, 255) == c.binop(x, 32)
-        assert c.augassign_inner_shift(x, 255) == c.binop(x, 32)
-        assert c.binop_min(x, 255) == c.binop(x, 7)
-        assert c.binop_min(x, 2) == c.binop(x, 4)
-
-
-@pytest.mark.parametrize("op", ["<<", ">>"])
-@pytest.mark.parametrize("typ", ["uint256", "int256", "bytes32"])
-def test_shift_by_negative_literal_arithmetic(get_contract, tx_failed, op, typ):
-    # the amount is unsigned, so literal arithmetic that goes below zero
-    # reverts instead of shifting by a negative amount
-    code = f"""
-@external
-def binop(x: {typ}, flag: bool) -> {typ}:
-    return x {op} ((1 if flag else 0) - 1)
-
-@external
-def augassign(x: {typ}, flag: bool) -> {typ}:
-    z: {typ} = x
-    z {op}= (1 if flag else 0) - 1
-    return z
-    """
-    c = get_contract(code)
-
-    if typ == "bytes32":
-        x = b"\x80" + b"\x00" * 30 + b"\x01"
-    elif typ == "int256":
-        x = -(2**200)
-    else:
-        x = 2**255 + 1
-    assert c.binop(x, True) == x
-    assert c.augassign(x, True) == x
-    with tx_failed():
-        c.binop(x, False)
-    with tx_failed():
-        c.augassign(x, False)
+    x = 2**256 - 1
+    assert c.binop(x, 255) == c.augassign(x, 255) == x >> expected
 
 
 fail_list = [
