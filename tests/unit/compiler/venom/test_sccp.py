@@ -176,6 +176,56 @@ def test_assert_false_in_unreachable_block(asserter):
     _check_pre_post(pre, post)
 
 
+@pytest.mark.parametrize("asserter", ("assert", "assert_unreachable"))
+def test_width_check_proves_failing_branch_unreachable(asserter):
+    pre = f"""
+    main:
+        %x = source
+        %upper = shr 8, %x
+        %fits = iszero %upper
+        assert %fits
+        %large = gt %x, 10
+        jnz %large, @large, @exit
+    large:
+        %small = lt %x, 5
+        jnz %small, @fail, @exit
+    fail:
+        {asserter} 0
+        stop
+    exit:
+        sink %x
+    """
+    post = pre.replace("jnz %small, @fail, @exit", "jmp @exit")
+    _check_pre_post(pre, post)
+
+    # If both edges enter the comparison, x < 5 is possible again.
+    both = pre.replace("jnz %large, @large, @exit", "jnz %large, @large, @large")
+    with pytest.raises(StaticAssertionException):
+        _check_pre_post(both, both, hevm=False)
+
+
+def test_width_check_leaves_another_path_to_failure():
+    code = """
+    main:
+        %x = source
+        %upper = shr 8, %x
+        %fits = iszero %upper
+        assert %fits
+        %large = gt %x, 255
+        jnz %large, @fail, @other
+    other:
+        %take = source
+        jnz %take, @fail, @exit
+    fail:
+        assert 0
+        stop
+    exit:
+        sink %x
+    """
+    with pytest.raises(StaticAssertionException):
+        _check_pre_post(code, code, hevm=False)
+
+
 def test_assert_false_in_unreachable_loop():
     """
     Blocks reachable only from non-executable blocks are
