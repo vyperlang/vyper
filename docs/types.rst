@@ -317,6 +317,21 @@ Syntax as follows: ``_address.<member>``, where ``_address`` is of the type ``ad
 
     ``_address.code`` requires the usage of :func:`slice <slice>` to explicitly extract a section of contract bytecode. If the extracted section exceeds the bounds of bytecode, this will throw. You can check the size of ``_address.code`` using ``_address.codesize``.
 
+.. note::
+
+    While the constructor (``__init__``) runs, the contract's runtime code is not yet stored at its address. ``self.codesize`` and ``self.code`` are special cases: they use the ``CODESIZE`` and ``CODECOPY`` opcodes, which during deployment read the initcode that is currently executing. All other ways of reading the code at the contract's own address use ``EXTCODESIZE`` and related opcodes, and see an address with no code. This includes ``self.is_contract``, ``self.codehash``, and members of a variable that holds ``self``:
+
+    .. code-block:: vyper
+
+        @deploy
+        def __init__():
+            a: address = self
+            x: uint256 = self.codesize  # size of the initcode
+            y: uint256 = a.codesize  # 0
+            z: bool = self.is_contract  # False
+
+    Once deployment finishes, all of these read the deployed runtime code.
+
 M-byte-wide Fixed Size Byte Array
 ---------------------------------
 
