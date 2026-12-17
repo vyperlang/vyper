@@ -116,14 +116,34 @@ class Stmt:
             is_int = node.location is None and isinstance(node.value, int)
             return is_int or node.is_empty_intrinsic
 
+        def is_variable(node):
+            # a variable with a constant address: reading it cannot revert,
+            # and its value changes only if something writes to it.
+            is_ptr = node.location is not None and isinstance(node.value, int)
+            return is_ptr and len(node.referenced_variables) > 0
+
         # an item is staged if it has a call, or if a call after it (in a
-        # later item or in the target) could change what it reads.
+        # later item or in the target) could change what it reads. a
+        # variable is staged only if something after it can write to it.
         staged = []
         call_after = has_call(dst)
+        writes_after = set(dst.variable_writes)
+        writeable_call_after = dst.contains_writeable_call
         for i in reversed(range(len(leaves))):
-            call_after = call_after or has_call(leaves[i])
-            if call_after and not is_constant(leaves[i]):
+            node = leaves[i]
+            call_after = call_after or has_call(node)
+            if is_constant(node):
+                pass
+            elif is_variable(node):
+                # same check as for the target of an augmented assignment
+                for var in node.referenced_variables:
+                    if var in writes_after or (var.is_state_variable() and writeable_call_after):
+                        staged.append(i)
+                        break
+            elif call_after:
                 staged.append(i)
+            writes_after |= node.variable_writes
+            writeable_call_after = writeable_call_after or node.contains_writeable_call
 
         # allocate the large temporaries after the small ones, so that the
         # memory used by the small ones does not depend on the large ones.

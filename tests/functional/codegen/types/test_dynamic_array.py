@@ -3877,6 +3877,11 @@ large_capacity_literal = [
     ("self.rows[i] = [self.big, [self.val()]]", [[1, 2], [7]]),
     # large storage item and a call in the target
     ("self.rows[self.ix(i)] = [self.big, [self.v]]", [[1, 2], [7]]),
+    # large storage items before a call that does not write them
+    ("self.rows[i] = [self.big, self.big, [self.val()]]", [[1, 2], [1, 2], [7]]),
+    ("self.rows[self.ix(i)] = [self.big, self.big, [self.v]]", [[1, 2], [1, 2], [7]]),
+    # large storage item before a call that writes it
+    ("self.rows[i] = [self.big, [self.push()]]", [[1, 2], [7]]),
 ]
 
 
@@ -3890,12 +3895,17 @@ def test_dynarray_literal_staging_with_large_capacity(
     if experimental_codegen:
         pytest.skip("checks the legacy pipeline")
     code = f"""
-rows: HashMap[uint256, DynArray[DynArray[uint256, 1000000], 2]]
+rows: HashMap[uint256, DynArray[DynArray[uint256, 1000000], 3]]
 big: DynArray[uint256, 1000000]
 v: uint256
 
 @internal
 def val() -> uint256:
+    return 7
+
+@internal
+def push() -> uint256:
+    self.big.append(3)
     return 7
 
 @internal
@@ -3909,7 +3919,7 @@ def setup():
 
 @external
 @view
-def get(i: uint256) -> DynArray[DynArray[uint256, 1000000], 2]:
+def get(i: uint256) -> DynArray[DynArray[uint256, 1000000], 3]:
     return self.rows[i]
 
 @external
@@ -3919,7 +3929,7 @@ def foo(i: uint256):
 
     c = get_contract(code)
     c.setup()
-    c.foo(5, gas=250_000)
+    c.foo(5, gas=300_000)
     assert c.get(5) == expected
 
 
