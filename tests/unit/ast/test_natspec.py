@@ -300,18 +300,19 @@ def foo():
         parse_natspec(code)
 
 
-def test_duplicate_fields():
-    code = """
+@pytest.mark.parametrize("field", ["notice", "dev", "author", "custom:foo"])
+def test_duplicate_fields(field):
+    code = f"""
 @external
 def foo():
     '''
-    @notice It's fine to have one notice, but....
-    @notice a second one, not so much
+    @{field} It's fine to have one, but....
+    @{field} a second one, not so much
     '''
     pass
     """
 
-    with pytest.raises(NatSpecSyntaxException, match="Duplicate NatSpec field '@notice'"):
+    with pytest.raises(NatSpecSyntaxException, match=f"Duplicate NatSpec field '@{field}'"):
         parse_natspec(code)
 
 
