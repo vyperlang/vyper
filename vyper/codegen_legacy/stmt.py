@@ -76,16 +76,33 @@ class Stmt:
         )
 
         ret = ["seq"]
-        if potential_overlap(dst, src) or stage_literal:
+        if potential_overlap(dst, src):
             # there is overlap between the lhs and rhs, and the type is
             # complex - i.e., it spans multiple words. for safety, we
             # copy to a temporary buffer before copying to the destination.
             tmp = self.context.new_internal_variable(src.typ)
             ret.append(make_setter(tmp, src))
             src = tmp
+        elif stage_literal:
+            # stage the items, not the whole literal: a buffer of the
+            # literal's type would be sized by the target's capacities.
+            src = self._stage_literal_items(src, ret)
 
         ret.append(make_setter(dst, src))
         return IRnode.from_list(ret)
+
+    def _stage_literal_items(self, node, ret):
+        # evaluate each item of a (possibly nested) literal into its own
+        # temporary, in source order, and return the literal rebuilt from
+        # the temporaries.
+        if node.value == "multi":
+            items = [self._stage_literal_items(x, ret) for x in node.args]
+            return IRnode.from_list(["multi", *items], typ=node.typ)
+        if node.is_literal or node.is_empty_intrinsic:
+            return node
+        tmp = self.context.new_internal_variable(node.typ)
+        ret.append(make_setter(tmp, node))
+        return tmp
 
     def parse_If(self):
         with self.context.block_scope():

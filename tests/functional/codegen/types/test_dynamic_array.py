@@ -3819,6 +3819,56 @@ def check(x: uint256) -> uint256:
     assert "target failed" not in str(e.value)
 
 
+large_capacity_literal = [
+    # call in the literal
+    """
+@external
+def foo(i: uint256):
+    self.rows[i] = [[self.val()], []]
+    """,
+    # call in the target
+    """
+@external
+def foo(i: uint256):
+    self.rows[self.ix(i)] = [[self.v], []]
+    """,
+]
+
+
+@pytest.mark.parametrize("code", large_capacity_literal)
+def test_dynarray_literal_staging_with_large_capacity(get_contract, experimental_codegen, code):
+    # staging the literal must not allocate a buffer sized by the target's
+    # capacities, which would cost far more memory expansion than the write
+    if experimental_codegen:
+        pytest.skip("checks the legacy pipeline")
+    code = """
+rows: HashMap[uint256, DynArray[DynArray[uint256, 1000000], 2]]
+v: uint256
+
+@internal
+def val() -> uint256:
+    return 7
+
+@internal
+def ix(i: uint256) -> uint256:
+    return i
+
+@external
+def set_v(x: uint256):
+    self.v = x
+
+@external
+@view
+def get(i: uint256) -> DynArray[DynArray[uint256, 1000000], 2]:
+    return self.rows[i]
+    """ + code
+
+    c = get_contract(code)
+    c.set_v(7)
+    c.foo(5, gas=200_000)
+    assert c.get(5) == [[7], []]
+
+
 def test_zero_length_dynarray_return_arg(get_contract):
     code = """
 @external
