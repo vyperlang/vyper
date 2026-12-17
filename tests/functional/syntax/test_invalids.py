@@ -2,6 +2,7 @@ import pytest
 
 from vyper import compiler
 from vyper.exceptions import (
+    CompilerPanic,
     FunctionDeclarationException,
     InvalidOperation,
     StructureException,
@@ -339,3 +340,20 @@ def test_compilation_fails_with_exception(bad_code, exception_type):
 @pytest.mark.parametrize("good_code", pass_list)
 def test_compilation_succeeds(good_code):
     assert compiler.compile_code(good_code) is not None
+
+
+# TODO: once this is no longer xfail, make into a case for the above
+# (test_compilation_fails_with_exception)
+@pytest.mark.xfail(raises=CompilerPanic)
+def test_member_comparison_doesnt_crash():
+    code = """
+
+xs: DynArray[uint256, 3]
+
+def foo():
+    assert self.xs.append == self.xs.pop
+    """
+    with pytest.raises(TypeMismatch) as e:
+        compiler.compile_code(code)
+
+    assert e.value.message == "Cannot perform equality between dislike types"

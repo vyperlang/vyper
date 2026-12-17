@@ -9,7 +9,7 @@ import sys
 import time
 import traceback
 import warnings
-from typing import Generic, Iterable, Iterator, List, Set, TypeVar, Union
+from typing import Generic, Iterable, Iterator, List, Set, TypeGuard, TypeVar, Union, overload
 
 from Crypto.Hash import keccak
 
@@ -716,3 +716,33 @@ def all2(iterator):
     except StopIteration:
         return False
     return bool(s) and all(iterator)
+
+
+T = TypeVar("T")
+
+
+@overload
+def no_nones(xs: tuple[T | None, ...]) -> TypeGuard[tuple[T, ...]]: ...
+
+
+@overload
+def no_nones(xs: list[T | None]) -> TypeGuard[list[T]]: ...
+
+
+def no_nones(xs):
+    """Returns whether `xs` contains no `None`, and narrow its type."""
+    return all(x is not None for x in xs)
+
+
+# Inspired by https://stackoverflow.com/a/12151531
+def postcondition(check):
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            ret = func(*args, **kwargs)
+            assert check(ret, *args, **kwargs), (func.__name__, args, ret)
+            return ret
+
+        return wrapper
+
+    return decorator

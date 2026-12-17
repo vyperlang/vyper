@@ -1175,21 +1175,19 @@ class MemberFunctionT(VyperType):
         return_type: the return type of this method. ex. None
     """
 
+    _equality_attrs = ("underlying_type", "name", "arg_types", "return_type", "is_modifying")
+
     typeclass = "member_function"
     _is_callable = True
 
     # the return value is only known at runtime
     _modifiability = Modifiability.MODIFIABLE
 
-    # keep LGTM linter happy
-    def __eq__(self, other):
-        return super().__eq__(other)
-
     def __init__(
         self,
         underlying_type: VyperType,
         name: str,
-        arg_types: List[VyperType],
+        arg_types: Tuple[VyperType, ...],
         return_type: Optional[VyperType],
         is_modifying: bool,
     ) -> None:
