@@ -20,7 +20,14 @@ from vyper.codegen_venom.abi import (
     runtime_abi_size_for_encode,
 )
 from vyper.codegen_venom.arithmetic import apply_binop
-from vyper.exceptions import CodegenPanic, CompilerPanic, TypeCheckFailure, tag_exceptions
+from vyper.compiler.settings import OptimizationLevel, get_global_settings
+from vyper.exceptions import (
+    CodegenPanic,
+    CompilerPanic,
+    StaticAssertionException,
+    TypeCheckFailure,
+    tag_exceptions,
+)
 from vyper.semantics.analysis.utils import get_expr_writes
 from vyper.semantics.data_locations import DataLocation
 from vyper.semantics.types import (
@@ -54,6 +61,10 @@ from .expr import (
 )
 from .packed_return import pack_value_with_payloads
 from .value import VyperValue
+
+
+def _is_unreachable(msg: vy_ast.VyperNode) -> bool:
+    return isinstance(msg, vy_ast.Name) and msg.id == "UNREACHABLE"
 
 
 class Stmt:
@@ -1519,6 +1530,9 @@ class Stmt:
         assert isinstance(node, vy_ast.Assert)
         cond = Expr(node.test, self.ctx).lower_value()
 
+        if node.msg is None or _is_unreachable(node.msg):
+            self._validate_static_assert(cond)
+
         if node.msg:
             self._assert_with_reason(cond, node.msg)
         else:
@@ -1538,6 +1552,35 @@ class Stmt:
             # Ok block: continue
             self.builder.append_block(ok_block)
             self.builder.set_block(ok_block)
+
+    def _validate_static_assert(self, cond: IROperand) -> None:
+        """Reject a bare or UNREACHABLE assert whose condition is the literal 0.
+
+        Venom's static assert check lives in SCCP and only looks at `assert`
+        instructions. User asserts are lowered to `jnz` instead, so SCCP
+        folds a `jnz 0` to a `jmp` and the check never fires. Mirror the
+        legacy IR optimizer here: asserts with a reason are not checked, and
+        neither are the lowering-only levels, which do not run the optimizer.
+
+        Source: vyper/ir/optimizer.py:_optimize (the `assert` case)
+        """
+        if not isinstance(cond, IRLiteral) or cond.value != 0:
+            return
+
+        settings = get_global_settings()
+        assert settings is not None
+        if settings.disable_static_exceptions:
+            return  # leave the assertion in place; it will revert at runtime
+        level = settings.optimize
+        if level is None:
+            # unset means the default level
+            level = OptimizationLevel.default()
+        if level.uses_lowering_only_ir():
+            return
+
+        raise StaticAssertionException(
+            "assertion found to fail at compile time. (hint: did you mean `raise`?)", self.node
+        )
 
     def lower_Raise(self) -> None:
         """Lower raise statement.
@@ -1574,7 +1617,7 @@ class Stmt:
 
         Source: vyper/codegen_legacy/stmt.py:_assert_reason
         """
-        if isinstance(msg, vy_ast.Name) and msg.id == "UNREACHABLE":
+        if _is_unreachable(msg):
             # UNREACHABLE: use invalid opcode on failure
             ok_block = self.builder.create_block("assert_ok")
             fail_block = self.builder.create_block("assert_fail")
