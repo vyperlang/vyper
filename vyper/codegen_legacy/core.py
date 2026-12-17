@@ -183,11 +183,13 @@ def make_byte_array_copier(dst, src):
 
     _check_assign_bytes(dst, src)
 
-    with src.cache_when_complex("src") as (b1, src):
+    # `dst` may be used more than once below (length word and data), so
+    # evaluate it once, after `src` (GH issue 4071).
+    with src.cache_when_complex("src") as (b1, src), dst.cache_when_complex("dst") as (b2, dst):
         if src.typ.maxlen == 0 or src.is_empty_intrinsic:
             # set dst length to zero, preserving side effects of `src`.
             ret = STORE(dst, 0)
-            return b1.resolve(ret)
+            return b1.resolve(b2.resolve(ret))
 
         if src.typ.maxlen <= 32 and not copy_opcode_available(dst, src):
             # if there is no batch copy opcode available,
@@ -201,7 +203,7 @@ def make_byte_array_copier(dst, src):
             dst_data_ptr = bytes_data_ptr(dst)
             src_data_ptr = bytes_data_ptr(src)
             ret.append(STORE(dst_data_ptr, LOAD(src_data_ptr)))
-            return b1.resolve(ret)
+            return b1.resolve(b2.resolve(ret))
 
         # batch copy the bytearray (including length word) using copy_bytes
         len_ = add_ofst(get_bytearray_length(src), 32)
@@ -212,7 +214,7 @@ def make_byte_array_copier(dst, src):
 
         # batch copy the entire dynarray, including length word
         ret = copy_bytes(dst, src, len_, max_bytes)
-        return b1.resolve(ret)
+        return b1.resolve(b2.resolve(ret))
 
 
 # heuristic to choose
@@ -299,28 +301,31 @@ def _dynarray_make_setter(dst, src, hi=None):
         # validation is only performed on unsafe data, but we are dealing with
         # a literal here.
         assert hi is None
-        ret = ["seq"]
-        # handle literals
+        # every item and the length word index into `dst`; evaluate it once
+        # (GH issue 4071).
+        with dst.cache_when_complex("darray_dst") as (b0, dst):
+            ret = ["seq"]
+            # handle literals
 
-        # copy each item
-        n_items = len(src.args)
+            # copy each item
+            n_items = len(src.args)
 
-        for i in range(n_items):
-            k = IRnode.from_list(i, typ=UINT256_T)
-            dst_i = get_element_ptr(dst, k, array_bounds_check=False)
-            src_i = get_element_ptr(src, k, array_bounds_check=False)
-            ret.append(make_setter(dst_i, src_i))
+            for i in range(n_items):
+                k = IRnode.from_list(i, typ=UINT256_T)
+                dst_i = get_element_ptr(dst, k, array_bounds_check=False)
+                src_i = get_element_ptr(src, k, array_bounds_check=False)
+                ret.append(make_setter(dst_i, src_i))
 
-        # write the length word after data is copied
-        store_length = STORE(dst, n_items)
-        ann = None
-        if src.annotation is not None:
-            ann = f"len({src.annotation})"
-        store_length = IRnode.from_list(store_length, annotation=ann)
+            # write the length word after data is copied
+            store_length = STORE(dst, n_items)
+            ann = None
+            if src.annotation is not None:
+                ann = f"len({src.annotation})"
+            store_length = IRnode.from_list(store_length, annotation=ann)
 
-        ret.append(store_length)
+            ret.append(store_length)
 
-        return ret
+            return b0.resolve(ret)
 
     with src.cache_when_complex("darray_src") as (b1, src):
         # for ABI-encoded dynamic data, we must loop to unpack, since
@@ -340,7 +345,12 @@ def _dynarray_make_setter(dst, src, hi=None):
         # OR array_size <= /bound where loop is cheaper than memcpy/
         should_loop |= src.typ.value_type.abi_type.is_dynamic()
 
-        with get_dyn_array_count(src).cache_when_complex("darray_count") as (b2, count):
+        # `dst` is used more than once below; evaluate it once, after `src`
+        # (GH issue 4071).
+        with (
+            get_dyn_array_count(src).cache_when_complex("darray_count") as (b2, count),
+            dst.cache_when_complex("darray_dst") as (b3, dst),
+        ):
             ret = ["seq"]
 
             if should_loop:
@@ -369,7 +379,7 @@ def _dynarray_make_setter(dst, src, hi=None):
                 # batch copy the entire dynarray, including length word
                 ret.append(copy_bytes(dst, src, n_bytes, max_bytes))
 
-            return b1.resolve(b2.resolve(ret))
+            return b1.resolve(b2.resolve(b3.resolve(ret)))
 
 
 # Copy bytes
