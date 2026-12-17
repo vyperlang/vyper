@@ -3819,30 +3819,79 @@ def check(x: uint256) -> uint256:
     assert "target failed" not in str(e.value)
 
 
-large_capacity_literal = [
-    # call in the literal
-    """
-@external
-def foo(i: uint256):
-    self.rows[i] = [[self.val()], []]
-    """,
-    # call in the target
-    """
-@external
-def foo(i: uint256):
-    self.rows[self.ix(i)] = [[self.v], []]
-    """,
+read_before_later_call = [
+    # flat literal
+    ("self.fmap[1] = [self.y, self.set_y(9)]", "fmap", [0, 0]),
+    # nested literal
+    ("self.rows[1] = [[self.y], [self.set_y(9)]]", "rows", [[0], [0]]),
+    # storage dynarray item
+    ("self.rows[1] = [self.d, [self.grow()]]", "rows", [[], [0]]),
 ]
 
 
-@pytest.mark.parametrize("code", large_capacity_literal)
-def test_dynarray_literal_staging_with_large_capacity(get_contract, experimental_codegen, code):
+@pytest.mark.parametrize("stmt,getter,expected", read_before_later_call)
+def test_dynarray_literal_item_read_before_later_call(get_contract, stmt, getter, expected):
+    # a variable item is read before a call in a later item changes it
+    code = f"""
+fmap: HashMap[uint256, DynArray[uint256, 3]]
+rows: HashMap[uint256, DynArray[DynArray[uint256, 3], 3]]
+y: uint256
+d: DynArray[uint256, 3]
+
+@internal
+def set_y(v: uint256) -> uint256:
+    self.y = v
+    return 0
+
+@internal
+def grow() -> uint256:
+    self.d.append(8)
+    return 0
+
+@external
+def foo():
+    {stmt}
+
+@external
+@view
+def get_fmap(i: uint256) -> DynArray[uint256, 3]:
+    return self.fmap[i]
+
+@external
+@view
+def get_rows(i: uint256) -> DynArray[DynArray[uint256, 3], 3]:
+    return self.rows[i]
+    """
+
+    c = get_contract(code)
+    c.foo()
+    assert getattr(c, f"get_{getter}")(1) == expected
+
+
+large_capacity_literal = [
+    # call in the literal
+    ("self.rows[i] = [[self.val()], []]", [[7], []]),
+    # call in the target
+    ("self.rows[self.ix(i)] = [[self.v], []]", [[7], []]),
+    # large storage item before a call
+    ("self.rows[i] = [self.big, [self.val()]]", [[1, 2], [7]]),
+    # large storage item and a call in the target
+    ("self.rows[self.ix(i)] = [self.big, [self.v]]", [[1, 2], [7]]),
+]
+
+
+@pytest.mark.parametrize("stmt,expected", large_capacity_literal)
+def test_dynarray_literal_staging_with_large_capacity(
+    get_contract, experimental_codegen, stmt, expected
+):
     # staging the literal must not allocate a buffer sized by the target's
-    # capacities, which would cost far more memory expansion than the write
+    # capacities, which would cost far more memory expansion than the write,
+    # and a large staged item must not push the small temporaries up
     if experimental_codegen:
         pytest.skip("checks the legacy pipeline")
-    code = """
+    code = f"""
 rows: HashMap[uint256, DynArray[DynArray[uint256, 1000000], 2]]
+big: DynArray[uint256, 1000000]
 v: uint256
 
 @internal
@@ -3854,19 +3903,24 @@ def ix(i: uint256) -> uint256:
     return i
 
 @external
-def set_v(x: uint256):
-    self.v = x
+def setup():
+    self.v = 7
+    self.big = [1, 2]
 
 @external
 @view
 def get(i: uint256) -> DynArray[DynArray[uint256, 1000000], 2]:
     return self.rows[i]
-    """ + code
+
+@external
+def foo(i: uint256):
+    {stmt}
+    """
 
     c = get_contract(code)
-    c.set_v(7)
-    c.foo(5, gas=200_000)
-    assert c.get(5) == [[7], []]
+    c.setup()
+    c.foo(5, gas=250_000)
+    assert c.get(5) == expected
 
 
 def test_zero_length_dynarray_return_arg(get_contract):

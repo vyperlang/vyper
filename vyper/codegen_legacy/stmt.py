@@ -86,23 +86,65 @@ class Stmt:
         elif stage_literal:
             # stage the items, not the whole literal: a buffer of the
             # literal's type would be sized by the target's capacities.
-            src = self._stage_literal_items(src, ret)
+            # items that nothing after them can change stay in place.
+            src = self._stage_literal_items(src, dst, ret)
 
         ret.append(make_setter(dst, src))
         return IRnode.from_list(ret)
 
-    def _stage_literal_items(self, node, ret):
-        # evaluate each item of a (possibly nested) literal into its own
-        # temporary, in source order, and return the literal rebuilt from
-        # the temporaries.
-        if node.value == "multi":
-            items = [self._stage_literal_items(x, ret) for x in node.args]
-            return IRnode.from_list(["multi", *items], typ=node.typ)
-        if node.is_literal or node.is_empty_intrinsic:
-            return node
-        tmp = self.context.new_internal_variable(node.typ)
-        ret.append(make_setter(tmp, node))
-        return tmp
+    def _stage_literal_items(self, src, dst, ret):
+        # copy the items of a (possibly nested) literal into temporaries
+        # (appended to `ret` in source order), and return the literal
+        # rebuilt from them.
+        leaves = []
+
+        def collect(node):
+            if node.value == "multi":
+                for x in node.args:
+                    collect(x)
+            else:
+                leaves.append(node)
+
+        collect(src)
+
+        def has_call(node):
+            return node.contains_self_call or node.contains_risky_call
+
+        def is_constant(node):
+            # note: `is_literal` is also true for a variable with a constant
+            # address (e.g. a storage variable), which a call can change.
+            is_int = node.location is None and isinstance(node.value, int)
+            return is_int or node.is_empty_intrinsic
+
+        # an item is staged if it has a call, or if a call after it (in a
+        # later item or in the target) could change what it reads.
+        staged = []
+        call_after = has_call(dst)
+        for i in reversed(range(len(leaves))):
+            call_after = call_after or has_call(leaves[i])
+            if call_after and not is_constant(leaves[i]):
+                staged.append(i)
+
+        # allocate the large temporaries after the small ones, so that the
+        # memory used by the small ones does not depend on the large ones.
+        tmps = {}
+        for i in sorted(staged, key=lambda i: leaves[i].typ.memory_bytes_required):
+            tmps[i] = self.context.new_internal_variable(leaves[i].typ)
+
+        for i, node in enumerate(leaves):
+            if i in tmps:
+                ret.append(make_setter(tmps[i], node))
+
+        counter = iter(range(len(leaves)))
+
+        def rebuild(node):
+            if node.value == "multi":
+                items = [rebuild(x) for x in node.args]
+                return IRnode.from_list(["multi", *items], typ=node.typ)
+            i = next(counter)
+            return tmps.get(i, node)
+
+        return rebuild(src)
 
     def parse_If(self):
         with self.context.block_scope():
