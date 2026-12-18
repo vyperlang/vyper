@@ -1296,8 +1296,8 @@ def test_stale_memory_phi_error():
     join:
         jmp @exit
     other:
-        %tmp = alloca 64
-        mstore %tmp, 1
+        %tmp_ptr = alloca 64
+        mstore %tmp_ptr, 1
         jmp @exit
     exit:
         ; the mem phi here had incorrect operands
