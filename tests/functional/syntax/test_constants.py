@@ -43,6 +43,21 @@ VAL: constant(uint256) = -1
     """,
         TypeMismatch,
     ),
+    # the value fits in the parameter type, but the declared type does not
+    (
+        """
+VAL: constant(int256) = 0
+
+@internal
+def take_uint8(x: uint8):
+    pass
+
+@external
+def foo():
+    self.take_uint8(VAL)
+    """,
+        TypeMismatch,
+    ),
     # reserved keyword
     (
         """

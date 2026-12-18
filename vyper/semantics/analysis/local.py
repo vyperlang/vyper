@@ -1089,7 +1089,16 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
         # validate and annotate folded value
         if node.has_folded_value:
             folded_node = node.get_folded_value()
-            self.visit(folded_node, typ)
+            if isinstance(node, (vy_ast.Name, vy_ast.Attribute)):
+                # The reference can have a wider expected type, but the
+                # constant's value was checked at its declared type.
+                folded_node._metadata["type"] = get_expr_info(node).typ
+            elif isinstance(folded_node, (vy_ast.List, vy_ast.Tuple)):
+                # The elements are folded values of expressions checked above.
+                # Visiting them again can overwrite types shared with other uses.
+                folded_node._metadata["type"] = node._metadata["type"]
+            else:
+                self.visit(folded_node, typ)
 
     def visit_Attribute(self, node: vy_ast.Attribute, typ: VyperType) -> None:
         # CMC 2023-10-19 TODO generalize this to mutability check on every node.
