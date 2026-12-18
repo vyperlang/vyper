@@ -1634,6 +1634,12 @@ class UsesDecl(Stmt):
                 raise StructureException("invalid uses", item)
 
 
+def _is_dotted_name(node: VyperNode) -> bool:
+    while isinstance(node, Attribute):
+        node = node.value
+    return isinstance(node, Name)
+
+
 class InitializesDecl(Stmt):
     """
     An `initializes` declaration.
@@ -1663,7 +1669,7 @@ class InitializesDecl(Stmt):
                 if not isinstance(item.value, (Name, Attribute)):
                     raise StructureException("invalid module", item.target)
 
-        if not isinstance(module_ref, (Name, Attribute)):
+        if not _is_dotted_name(module_ref):
             raise StructureException("invalid module", module_ref)
 
 
