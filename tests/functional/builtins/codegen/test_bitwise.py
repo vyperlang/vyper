@@ -287,6 +287,16 @@ def _shl(x: uint256) -> uint256:
     assert c._shl(80) == 640
 
 
+def _shift(typ, x, op, y):
+    # python's `<<` and `>>`, wrapped to 256 bits
+    if typ == "bytes32":
+        return _shift("uint256", int.from_bytes(x, "big"), op, y).to_bytes(32, "big")
+    if op == ">>":
+        return x >> y
+    res = (x << y) % 2**256
+    return unsigned_to_signed(res, 256) if typ == "int256" else res
+
+
 @pytest.mark.parametrize("op", ["<<", ">>"])
 @pytest.mark.parametrize(
     "typ,x",
@@ -296,22 +306,24 @@ def _shl(x: uint256) -> uint256:
         ("bytes32", b"\x80" + b"\x00" * 30 + b"\x01"),
     ],
 )
-def test_augassign_shift(get_contract, op, typ, x):
+@pytest.mark.parametrize("amount_typ", ["uint8", "uint256"])
+def test_augassign_shift(get_contract, op, typ, x, amount_typ):
     # GH 4820: the amount is any unsigned integer, whatever the type of `x`
     code = f"""
 @external
-def binop(x: {typ}, y: uint8) -> {typ}:
+def binop(x: {typ}, y: {amount_typ}) -> {typ}:
     return x {op} y
 
 @external
-def augassign(x: {typ}, y: uint8) -> {typ}:
+def augassign(x: {typ}, y: {amount_typ}) -> {typ}:
     z: {typ} = x
     z {op}= y
     return z
     """
     c = get_contract(code)
     for y in (0, 3, 255):
-        assert c.augassign(x, y) == c.binop(x, y)
+        expected = _shift(typ, x, op, y)
+        assert c.augassign(x, y) == c.binop(x, y) == expected
 
 
 @pytest.mark.parametrize(
