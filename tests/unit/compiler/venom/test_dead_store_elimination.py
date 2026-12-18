@@ -1400,3 +1400,40 @@ def test_dse_same_allocation_non_fixed_offset():
     """
 
     _check_no_change(pre)
+
+
+def test_dalloca_in_loop():
+    """
+    https://github.com/vyperlang/vyper/issues/5509
+    """
+    code = """
+    main:
+        %init_alloc = dalloca 32
+        %init = 0
+        jmp @cond
+    cond:
+        %i = phi @main, %init, @body_after, %i2
+        ; the %v is assigned the %p from the last iteration
+        %v = phi @main, %init_alloc, @body_after, %p
+        %c = lt %i, 2
+        jnz %c, @body, @exit
+    body:
+        %p = dalloca 32
+        mstore %p, 1
+        %k = calldataload %i
+        jnz %k, @body_then, @body_after
+    body_then:
+        mstore %p, 2
+        ; the %v cannot be the same as %p becase at
+        ; most it is %p from last iteration
+        %t = mload %v
+        sstore 0, %t
+        jmp @body_after
+    body_after:
+        %i2 = add %i, 1
+        jmp @cond
+    exit:
+        stop
+    """
+
+    _check_no_change(code)
