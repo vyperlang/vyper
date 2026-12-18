@@ -588,3 +588,83 @@ a: public(uint256)
 
     # note: compile_code checks roundtrip of the override
     compile_code(code, storage_layout_override=json_input(override))
+
+
+def test_override_dotted_initializes(make_input_bundle):
+    lib_d = """
+z: uint256
+    """
+    lib_c = """
+import d
+
+y: uint256
+    """
+    lib_a = """
+import c
+
+initializes: c.d
+
+w: uint256
+    """
+    main = """
+import a
+
+initializes: a.c
+initializes: a
+
+c: uint256
+d: uint256
+    """
+    input_bundle = make_input_bundle({"d.vy": lib_d, "c.vy": lib_c, "a.vy": lib_a})
+
+    override = {
+        "a": {
+            "c": {
+                "d": {"z": {"slot": 10, "type": "uint256", "n_slots": 1}},
+                "y": {"slot": 20, "type": "uint256", "n_slots": 1},
+            },
+            "w": {"slot": 30, "type": "uint256", "n_slots": 1},
+        },
+        "c": {"slot": 40, "type": "uint256", "n_slots": 1},
+        "d": {"slot": 50, "type": "uint256", "n_slots": 1},
+    }
+    out = compile_code(
+        main,
+        output_formats=["layout"],
+        input_bundle=input_bundle,
+        storage_layout_override=json_input(override),
+    )
+    assert out["layout"] == {"storage_layout": override}
+
+
+def test_override_dotted_initializes_collision(make_input_bundle):
+    lib_l = """
+x: uint256
+    """
+    lib_a = """
+import l
+    """
+    main = """
+import a
+
+initializes: a.l
+
+l: uint256
+    """
+    input_bundle = make_input_bundle({"l.vy": lib_l, "a.vy": lib_a})
+
+    override = {
+        "a": {"l": {"x": {"slot": 15, "type": "uint256", "n_slots": 1}}},
+        "l": {"slot": 15, "type": "uint256", "n_slots": 1},
+    }
+    with pytest.raises(StorageLayoutException) as exc_info:
+        compile_code(
+            main,
+            output_formats=["layout"],
+            input_bundle=input_bundle,
+            storage_layout_override=json_input(override),
+        )
+    assert (
+        exc_info.value.message == "Storage collision! Tried to assign 'l' to slot 15"
+        " but it has already been reserved by 'a.l.x'"
+    )
