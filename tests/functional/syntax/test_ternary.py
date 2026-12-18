@@ -1,7 +1,7 @@
 import pytest
 
 from vyper import compile_code
-from vyper.exceptions import StateAccessViolation, TypeMismatch
+from vyper.exceptions import StateAccessViolation, TypeMismatch, UnknownAttribute
 
 good_list = [
     # basic test
@@ -57,6 +57,17 @@ def foo(t: bool) -> (uint256, uint256):
     a: uint256 = 0
     b: uint256 = 1
     return (a, b) if t else (b, a)
+    """,
+    # mixing `self` and `address` resolves to `address`
+    """
+@external
+def foo(a: address) -> address:
+    return self if a == empty(address) else a
+    """,
+    """
+@external
+def foo(a: address) -> uint256:
+    return (self if a == empty(address) else a).balance
     """,
 ]
 
@@ -133,6 +144,16 @@ def foo(a: uint256, b: uint256, c: uint256) -> (uint256, uint256):
     return (a, b, c) if True else (a, b)
     """,
         TypeMismatch,
+    ),
+    (  # `self if ... else <address>` is an `address`, which has no storage members
+        """
+x: uint256
+
+@external
+def foo(a: address) -> uint256:
+    return (self if a == empty(address) else a).x
+    """,
+        UnknownAttribute,
     ),
 ]
 

@@ -96,8 +96,13 @@ class BuiltinFunctionT(VyperType):
         return self.mutability > StateMutability.VIEW
 
     # helper function to deal with TYPE_Ts
-    def _validate_single(self, arg: vy_ast.VyperNode, expected_type: VyperType) -> None:
-        if TYPE_T.any().compare_type(expected_type):
+    def _validate_single(
+        self, arg: vy_ast.VyperNode, expected_type: VyperType | tuple[VyperType, ...]
+    ) -> None:
+
+        # Note: this only works because there are no builtins with
+        # a parameter that accepts either a value or a type
+        if not isinstance(expected_type, tuple) and expected_type.is_subtype_of(TYPE_T.any()):
             # try to parse the type - call type_from_annotation
             # for its side effects (will throw if is not a type)
             type_from_annotation(arg)
@@ -115,8 +120,6 @@ class BuiltinFunctionT(VyperType):
         validate_call_args(node, expect_num_args, list(self._kwargs.keys()))
 
         for arg, (_, expected) in zip(node.args, self._inputs):
-            # `expected` is sometimes not a VyperType
-            # This violates the contract of _validate_single, but it still works
             self._validate_single(arg, expected)
 
         for kwarg in node.keywords:

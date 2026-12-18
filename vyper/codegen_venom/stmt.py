@@ -486,7 +486,7 @@ class Stmt:
         including tuple members such as raw_call's `(bool, Bytes[N])` checkable
         result returned as `(bool, Bytes[INF])`.
         """
-        return dst_typ.compare_type(src_typ)
+        return src_typ.is_subtype_of(dst_typ)
 
     # === Control Flow Statements ===
 

@@ -45,6 +45,23 @@ WILDCARD = Wildcard.WILDCARD
 LengthUpperBound: TypeAlias = int | Inf | Wildcard
 
 
+def is_smaller(a: LengthUpperBound, b: LengthUpperBound) -> bool:
+    # Wildcard matches any length (bidirectional)
+    if a is WILDCARD or b is WILDCARD:
+        return True
+
+    if b is INF:
+        # INF <= INF
+        # n <= INF
+        return True
+
+    if a is INF:
+        # INF > n
+        return False
+
+    return a <= b
+
+
 def is_bounded_length(_lengthval: LengthUpperBound) -> TypeGuard[int]:
     """Return True if val is a concrete int (not INF or WILDCARD)."""
     return _lengthval is not INF and _lengthval is not WILDCARD
