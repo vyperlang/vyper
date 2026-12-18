@@ -106,7 +106,7 @@ class MemoryLocation:
         if self.alloca != other.alloca:
             return False
 
-        if not self.is_concrete and self.alloca.is_dynamic:
+        if self.alloca is not None and self.alloca.is_dynamic:
             return False
 
         # Both are known
