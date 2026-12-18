@@ -338,6 +338,7 @@ class ModuleT(VyperType):
     is_valid_element_type = False
     _as_hashmap_key = False
     is_valid_member_type = False
+    _is_non_value = True
     _invalid_locations = (
         DataLocation.STORAGE,
         DataLocation.CALLDATA,
