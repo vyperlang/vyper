@@ -157,15 +157,6 @@ def _to_node(obj, parent):
     return obj
 
 
-def _copy_tree(value, keep_metadata):
-    # if value is a Vyper node or a list of them, copy it
-    if isinstance(value, VyperNode):
-        return value._copy_tree(keep_metadata)
-    if isinstance(value, list):
-        return [_copy_tree(i, keep_metadata) for i in value]
-    return value
-
-
 def _to_dict(value):
     # if value is a Vyper node, convert to a dict
     if isinstance(value, VyperNode):
@@ -432,64 +423,22 @@ class VyperNode:
             return self.get_folded_value()
         return self
 
-    def _set_folded_value(self, node: "VyperNode") -> None:
+    def _set_folded_value(self, node: "ExprNode") -> None:
         # sanity check this is only called once
         assert "folded_value" not in self._metadata
 
-        # set the "original node" so that exceptions can point to the original
-        # node and not the folded node
-        cls = node.__class__
-        content_cache = node._metadata.get("content_cache")
-        # make a fresh copy so that the node metadata is fresh.
-        node = cls(**{i: getattr(node, i) for i in node.get_fields() if hasattr(node, i)})
-        if content_cache is not None:
-            # the copy has the contents of the node, as in `_copy_tree`
-            node._metadata["content_cache"] = content_cache
+        # Folding produces a fresh node unless it returns the expression
+        # itself or reuses another expression's folded value. In those cases
+        # copy only the root. Reconstructing it would reparent its elements.
+        if node is self or node._original_node is not None:
+            node = copy.copy(node)
+            node.set_parent(None)
+            node._cache_descendants = None
+            node._expr_info = None
+
+        node._metadata = NodeMetadata()
         node._original_node = self
-
         self._metadata["folded_value"] = node
-
-    def _copy_tree(self, keep_metadata: bool = False) -> "VyperNode":
-        """
-        Copy this node and the nodes below it. The copies keep their original
-        node. `_expr_info` is left behind.
-
-        By default `_metadata` is left behind too: a use of a constant is
-        annotated afresh. Only the cache of results which depend on nothing
-        but a node's contents is shared with the copy.
-
-        With `keep_metadata`, `_metadata` is kept, with the nodes in it
-        (folded values) copied and the rest (types) shared: the getter of a
-        constant needs the annotations of the declaration.
-
-        Unlike `copy.deepcopy`, this does not follow the references of a
-        node to its parent and to its original node, which reach the whole
-        module.
-        """
-        fields = {}
-        for name in self.get_fields():
-            if not hasattr(self, name):
-                # e.g. a folded `Dict` has no `keys`
-                continue
-            fields[name] = _copy_tree(getattr(self, name), keep_metadata)
-        if isinstance(self, Compare):
-            # the constructor takes these two fields as python's ast has them
-            fields["ops"] = [fields.pop("op")]
-            fields["comparators"] = [fields.pop("right")]
-
-        ret = type(self)(**fields)
-        # a folded value has no parent, its module is found through this node
-        ret._original_node = self._original_node
-        if keep_metadata:
-            # the types are needed: a number in a tuple has no single type as a literal
-            ret._metadata.update(
-                {k: _copy_tree(v, keep_metadata) for k, v in self._metadata.items()}
-            )
-        else:
-            # a place for the results which only depend on the contents of a
-            # node. they hold for all of its copies (cf. `_TypeSynthesizer.visit`)
-            ret._metadata["content_cache"] = self._metadata.setdefault("content_cache", {})
-        return ret
 
     def get_original_node(self) -> "VyperNode":
         return self._original_node or self

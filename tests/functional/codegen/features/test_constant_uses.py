@@ -1,11 +1,9 @@
 import pytest
+from eth.codecs import abi
 
-# a constant is folded into every expression which uses it, and every use is
-# type checked on its own. a use can give the value a wider type than the
-# declaration does, e.g. `DynArray[DynArray[uint256, 4], 4]` for a constant
-# declared as `DynArray[DynArray[uint256, 2], 2]`. in these tests the use
-# with the wider type is type checked last (functions are type checked in
-# source order).
+# A use can expect wider bounds than the constant declares. Check the
+# wider use last so that retyping the shared elements would break the
+# earlier use (functions are checked in source order).
 
 NESTED_T = "DynArray[DynArray[uint256, 2], 2]"
 NESTED = [[1], [2, 3]]
@@ -94,6 +92,19 @@ def wide() -> (DynArray[uint256, 4], uint256):
     c = get_contract(code)
     assert c.narrow() == ([1, 2], 3)
     assert c.wide() == ([1, 2], 3)
+
+
+def test_encode_wider_tuple_constant(get_contract):
+    code = """
+C: constant((DynArray[uint256, 2], uint256)) = ([1, 2], 3)
+D: constant((DynArray[uint256, 5], uint256)) = C
+
+@external
+def encode() -> Bytes[512]:
+    return abi_encode(D, ensure_tuple=False)
+    """
+    c = get_contract(code)
+    assert c.encode() == abi.encode("(uint256[],uint256)", ([1, 2], 3))
 
 
 NARROW_USES = {

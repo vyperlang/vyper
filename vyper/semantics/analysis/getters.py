@@ -28,12 +28,9 @@ def generate_public_variable_getters(vyper_module: vy_ast.Module) -> None:
         annotation = copy.copy(node.annotation)
 
         return_expr: vy_ast.ExprNode
-        # constants just return a value
         if node.is_constant:
-            # the getter indexes the value, which types a list literal as a
-            # static array. the other uses of the constant read the type from
-            # the declaration's node, so the getter works on a copy.
-            return_expr = node.value._copy_tree(keep_metadata=True)
+            # Refer to the constant by name so indexing it uses its declared type.
+            return_expr = vy_ast.Name(id=funcname)
         else:
             # the base return statement is an `Attribute` node, e.g.
             # `self.<var_name>`. for each input type we wrap it in a

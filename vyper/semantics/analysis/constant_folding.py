@@ -84,15 +84,10 @@ class ConstantFolder(VyperNodeVisitorBase[None]):
         return node
 
     def visit_Name(self, node) -> vy_ast.ExprNode:
-        try:
-            ret = self._constants[node.id]
-        except KeyError:
+        ret = self._constants.get(node.id)
+        if ret is None:
             raise UnfoldableNode("unknown name", node)
-
-        # every use of a constant is type checked separately, and annotates
-        # the nodes of the value with the types they have at that use. so
-        # every use gets its own copy of the value.
-        return ret._copy_tree()
+        return ret
 
     def visit_Attribute(self, node) -> vy_ast.ExprNode:
         namespace = get_namespace()
@@ -117,12 +112,9 @@ class ConstantFolder(VyperNodeVisitorBase[None]):
 
             varinfo = module_t.get_member(node.attr, node)
 
-            ret = varinfo.decl_node.value.get_folded_value()
+            return varinfo.decl_node.value.get_folded_value()
         except (VyperException, AttributeError, KeyError):
             raise UnfoldableNode("not a module")
-
-        # a copy, as in `visit_Name`
-        return ret._copy_tree()
 
     def visit_UnaryOp(self, node):
         operand = node.operand.get_folded_value()
