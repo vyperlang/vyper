@@ -306,8 +306,16 @@ def _shift(typ, x, op, y):
         ("bytes32", b"\x80" + b"\x00" * 30 + b"\x01"),
     ],
 )
-@pytest.mark.parametrize("amount_typ", ["uint8", "uint256"])
-def test_augassign_shift(get_contract, op, typ, x, amount_typ):
+@pytest.mark.parametrize(
+    "amount_typ,y",
+    [
+        ("uint8", 0),
+        ("uint8", 255),
+        ("uint256", 3),
+        ("uint256", 256),  # only fits in a uint256 amount
+    ],
+)
+def test_augassign_shift(get_contract, op, typ, x, amount_typ, y):
     # GH 4820: the amount is any unsigned integer, whatever the type of `x`
     code = f"""
 @external
@@ -321,9 +329,8 @@ def augassign(x: {typ}, y: {amount_typ}) -> {typ}:
     return z
     """
     c = get_contract(code)
-    for y in (0, 3, 255):
-        expected = _shift(typ, x, op, y)
-        assert c.augassign(x, y) == c.binop(x, y) == expected
+    expected = _shift(typ, x, op, y)
+    assert c.augassign(x, y) == c.binop(x, y) == expected
 
 
 @pytest.mark.parametrize(
