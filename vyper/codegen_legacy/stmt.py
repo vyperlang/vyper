@@ -343,14 +343,24 @@ class Stmt:
             # single word load/stores are atomic.
             raise TypeCheckFailure("unreachable")
 
-        for var in target.referenced_variables:
-            if var.typ._is_prim_word:
-                continue
-            # oob - GHSA-4w26-8p97-f4jp
-            if var in right.variable_writes or (
-                var.is_state_variable() and right.contains_writeable_call
-            ):
-                raise CodegenPanic("unreachable")
+        indexes_dynarray = any(
+            isinstance(subscript.value._metadata.get("type"), DArrayT)
+            for subscript in self.stmt.target.get_descendants(vy_ast.Subscript, include_self=True)
+        )
+        # Bitwise lowering evaluates the RHS before the LHS load, so an overlapping
+        # write can still change the left value; keep rejecting those until it caches.
+        overlapping_bits = isinstance(
+            self.stmt.op, (vy_ast.BitAnd, vy_ast.BitOr, vy_ast.BitXor, vy_ast.LShift, vy_ast.RShift)
+        )
+        if indexes_dynarray or overlapping_bits:
+            for var in target.referenced_variables:
+                if var.typ._is_prim_word:
+                    continue
+                # oob - GHSA-4w26-8p97-f4jp
+                if var in right.variable_writes or (
+                    var.is_state_variable() and right.contains_writeable_call
+                ):
+                    raise CodegenPanic("unreachable")
 
         with target.cache_when_complex("_loc") as (b, target):
             left = IRnode.from_list(LOAD(target), typ=target.typ)

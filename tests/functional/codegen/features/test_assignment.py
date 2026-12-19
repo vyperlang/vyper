@@ -41,6 +41,67 @@ def augmod(x: int128, y: int128) -> int128:
 
 
 @pytest.mark.parametrize(
+    "source,expected",
+    [
+        (
+            """
+m: HashMap[uint256, uint256]
+
+@internal
+def w() -> uint256:
+    self.m[1] = 1
+    return 1
+
+@external
+def t() -> uint256:
+    self.m[0] += self.w()
+    return self.m[0]
+    """,
+            1,
+        ),
+        (
+            """
+struct S:
+    x: uint256
+
+s: S
+
+@internal
+def w() -> uint256:
+    self.s.x = 1
+    return 2
+
+@external
+def t() -> uint256:
+    self.s.x += self.w()
+    return self.s.x
+    """,
+            2,
+        ),
+        (
+            """
+a: uint256[2]
+
+@internal
+def w() -> uint256:
+    self.a[1] = 5
+    return 3
+
+@external
+def t() -> uint256:
+    self.a[0] += self.w()
+    return self.a[0]
+    """,
+            3,
+        ),
+    ],
+)
+def test_augassign_rhs_writes_same_fixed_size_target(get_contract, source, expected):
+    c = get_contract(source)
+    assert c.t() == expected
+
+
+@pytest.mark.parametrize(
     "source",
     [
         """
@@ -253,6 +314,33 @@ def test_augassign_rhs_references_lhs_transient2(get_contract, tx_failed, source
     # not reached until the panic is fixed
     with tx_failed(c):
         c.entry()
+
+
+@pytest.mark.parametrize("op,expected", [("&=", 0), ("|=", 7), ("^=", 7), ("<<=", 12), (">>=", 3)])
+def test_augassign_bitwise_overlapping_rhs(get_contract, experimental_codegen, op, expected):
+    source = f"""
+struct S:
+    x: uint256
+s: S
+
+@internal
+def w() -> uint256:
+    self.s.x = 3
+    return 1
+
+@external
+def t() -> uint256:
+    self.s.x = 6
+    self.s.x {op} self.w()
+    return self.s.x
+    """
+    if experimental_codegen:
+        # Venom caches the target before the RHS, so the write inside w() cannot change the LHS.
+        c = get_contract(source)
+        assert c.t() == expected
+    else:
+        with pytest.raises(CodegenPanic):
+            get_contract(source)
 
 
 @pytest.mark.parametrize(
