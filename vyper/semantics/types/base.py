@@ -528,10 +528,7 @@ class BottomT(VyperType):
     _id = "Never"  # see python's typing.Never
     _equality_attrs = ()
 
-    # no value has this type, so a value of it takes up no space and its
-    # encoding is never executed. this is enough for `[]`, whose layout
-    # and abi encoding (a zero length word) do not depend on the element
-    # type.
+    # no value has this type, so it takes no space
     size_in_bytes = 0
 
     @property

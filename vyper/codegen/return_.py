@@ -16,6 +16,7 @@ from vyper.codegen.core import (
 from vyper.codegen.ir_node import IRnode
 from vyper.evm.address_space import MEMORY
 from vyper.exceptions import TypeCheckFailure
+from vyper.semantics.types.base import BottomT
 
 Stmt = Any  # mypy kludge
 
@@ -84,6 +85,8 @@ def make_return_stmt(ir_val: IRnode, stmt: Any, context: Context) -> Optional[IR
             # ensure it has already been validated - could be
             # unvalidated ABI encoded returndata for example
             and not needs_clamp(ir_val.typ, ir_val.encoding)
+            # `Never` has no memory of its own to return
+            and not isinstance(ir_val.typ, BottomT)
         )
 
         if can_skip_encode:

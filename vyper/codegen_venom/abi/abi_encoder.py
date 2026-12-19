@@ -28,6 +28,7 @@ from vyper.semantics.types import (
     is_unbounded_sequence_type,
     type_contains_unbounded_sequence,
 )
+from vyper.semantics.types.base import BottomT
 from vyper.semantics.types.shortcuts import UINT256_T
 from vyper.venom.basicblock import IRLiteral, IROperand, IRVariable
 
@@ -526,6 +527,11 @@ def _abi_encode_to_buf(
     """
     b = ctx.builder
     abi_t = src_typ.abi_type
+
+    # no value has type `Never`, so this encode is unreachable
+    if isinstance(src_typ, BottomT):
+        ctx.emit_unreachable()
+        return IRLiteral(0)
 
     # Fast path: if ABI encoding matches Vyper memory layout, just copy
     if abi_encoding_matches_vyper(src_typ):

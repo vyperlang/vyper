@@ -37,6 +37,7 @@ from vyper.semantics.types import (
     is_unbounded_sequence_type,
     type_contains_unbounded_sequence,
 )
+from vyper.semantics.types.base import BottomT
 from vyper.semantics.types.function import ContractFunctionT, StateMutability
 from vyper.semantics.types.module import ModuleT
 from vyper.semantics.types.subscriptable import DArrayT, SArrayT
@@ -1167,6 +1168,11 @@ class VenomCodegenContext:
         if src_typ is None:
             src_typ = typ
 
+        # no value has type `Never`, so this store is unreachable
+        if isinstance(src_typ, BottomT):
+            self.emit_unreachable()
+            return
+
         if is_pointer_cell_struct_type(src_typ):
             assert isinstance(src_typ, StructT)
             assert src_typ == typ
@@ -1197,6 +1203,12 @@ class VenomCodegenContext:
         else:
             # Complex type: val is a pointer, copy memory
             self.copy_memory(ptr, val, typ.memory_bytes_required)
+
+    def emit_unreachable(self) -> None:
+        with self.builder.error_context("unreachable"):
+            self.builder.invalid()
+        # nothing jumps here; it only holds the code that follows
+        self.builder.create_and_switch_block("after_unreachable")
 
     def _store_memory_typed(
         self, dst: IRVariable, dst_typ: VyperType, src: IROperand, src_typ: VyperType

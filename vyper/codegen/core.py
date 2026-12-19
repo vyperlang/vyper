@@ -1063,9 +1063,11 @@ def make_setter(left, right, hi=None):
     assert (hi is not None) == _dirty_read_risk(right)
 
     # no value has type `Never` (e.g. the elements of `[]`), so this copy
-    # is unreachable and there is nothing to do.
+    # is unreachable. evaluate `right` first so its bounds checks still run.
     if isinstance(right.typ, BottomT):
-        return IRnode.from_list(["seq"])
+        if right.is_empty_intrinsic:
+            return IRnode.from_list(["invalid"], error_msg="unreachable")
+        return IRnode.from_list(["seq", ["pop", right], "invalid"], error_msg="unreachable")
 
     # For types which occupy just one word we can use single load/store
     if left.typ._is_prim_word:

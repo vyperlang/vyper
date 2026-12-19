@@ -657,3 +657,23 @@ def foo(i: uint256) -> uint256:
     assert c.foo(0) == 0
     with tx_failed():
         c.foo(1)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "x: uint256 = [[]][i][j]\n    return x",
+        "return [[]][i][j]",
+        "return len(abi_encode([[]][i][j]))",
+    ],
+)
+def test_index_into_empty_list_reverts(get_contract, tx_failed, body):
+    code = f"""
+@external
+def foo(i: uint256, j: uint256) -> uint256:
+    {body}
+    """
+    c = get_contract(code)
+    for i, j in [(0, 0), (0, 1), (1, 0)]:
+        with tx_failed():
+            c.foo(i, j)

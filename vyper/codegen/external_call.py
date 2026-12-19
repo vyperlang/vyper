@@ -58,9 +58,7 @@ def _pack_arguments(fn_type, args, context, return_t=None):
     args_ofst = add_ofst(buf, 28)
     args_len = args_abi_t.size_bound() + 4
 
-    # the selector comes from the declared types, like the callee's: an
-    # argument can have a subtype whose abi type has no name, e.g. `[[]][i]`
-    # (`Never[]`), and wildcard lengths do not show up in selector names
+    # the selector depends on the declared parameter types, not the argument types
     kwargs = fn_type.keyword_args[: len(args) - fn_type.n_positional_args]
     abi_signature = fn_type.abi_signature_for_kwargs(kwargs)
 
