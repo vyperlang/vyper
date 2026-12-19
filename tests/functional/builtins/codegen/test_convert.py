@@ -981,12 +981,7 @@ def foo(x: String[32]) -> bool:
 @pytest.mark.parametrize(
     "out_typ", ["bool", "uint8", "uint256", "int8", "int256", "bytes1", "bytes32"]
 )
-def test_convert_zero_capacity_bytes(get_contract, out_typ, experimental_codegen, request):
-    if not experimental_codegen and out_typ.startswith("int"):
-        # the legacy pipeline folds the literal, and `_signextend` with
-        # zero bits gives -1
-        reason = "legacy signed convert of an empty bytestring literal"
-        request.applymarker(pytest.mark.xfail(reason=reason))
+def test_convert_zero_capacity_bytes(get_contract, out_typ):
     code = f"""
 @external
 def foo() -> {out_typ}:
