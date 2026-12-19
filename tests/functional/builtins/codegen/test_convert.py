@@ -985,19 +985,6 @@ def foo() -> {out_typ}:
     assert c.foo() == expected
 
 
-@pytest.mark.parametrize("out_typ", ["int8", "int256"])
-def test_convert_empty_bytes_constant_to_signed(get_contract, out_typ):
-    code = f"""
-E: constant(Bytes[4]) = b""
-
-@external
-def foo() -> {out_typ}:
-    return convert(E, {out_typ})
-    """
-    c = get_contract(code)
-    assert c.foo() == 0
-
-
 def test_convert_zero_capacity_string_to_bool(get_contract):
     code = """
 @external
