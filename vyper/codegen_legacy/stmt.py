@@ -347,12 +347,7 @@ class Stmt:
             isinstance(subscript.value._metadata.get("type"), DArrayT)
             for subscript in self.stmt.target.get_descendants(vy_ast.Subscript, include_self=True)
         )
-        # Bitwise lowering evaluates the RHS before the LHS load, so an overlapping
-        # write can still change the left value; keep rejecting those until it caches.
-        overlapping_bits = isinstance(
-            self.stmt.op, (vy_ast.BitAnd, vy_ast.BitOr, vy_ast.BitXor, vy_ast.LShift, vy_ast.RShift)
-        )
-        if indexes_dynarray or overlapping_bits:
+        if indexes_dynarray:
             for var in target.referenced_variables:
                 if var.typ._is_prim_word:
                     continue
@@ -364,6 +359,13 @@ class Stmt:
 
         with target.cache_when_complex("_loc") as (b, target):
             left = IRnode.from_list(LOAD(target), typ=target.typ)
+            # and/or/xor are lowered as raw IR without caching their operands,
+            # and arguments are evaluated right-to-left, so an RHS which writes
+            # the target would run before this load. Cache the value first.
+            if isinstance(self.stmt.op, (vy_ast.BitAnd, vy_ast.BitOr, vy_ast.BitXor)):
+                with left.cache_when_complex("_lhs") as (b1, left):
+                    new_val = Expr.handle_binop(self.stmt.op, left, right, self.context)
+                    return b.resolve(b1.resolve(STORE(target, new_val)))
             new_val = Expr.handle_binop(self.stmt.op, left, right, self.context)
             return b.resolve(STORE(target, new_val))
 

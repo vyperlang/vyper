@@ -317,7 +317,7 @@ def test_augassign_rhs_references_lhs_transient2(get_contract, tx_failed, source
 
 
 @pytest.mark.parametrize("op,expected", [("&=", 0), ("|=", 7), ("^=", 7), ("<<=", 12), (">>=", 3)])
-def test_augassign_bitwise_overlapping_rhs(get_contract, experimental_codegen, op, expected):
+def test_augassign_bitwise_overlapping_rhs(get_contract, op, expected):
     source = f"""
 struct S:
     x: uint256
@@ -334,13 +334,28 @@ def t() -> uint256:
     self.s.x {op} self.w()
     return self.s.x
     """
-    if experimental_codegen:
-        # Venom caches the target before the RHS, so the write inside w() cannot change the LHS.
-        c = get_contract(source)
-        assert c.t() == expected
-    else:
-        with pytest.raises(CodegenPanic):
-            get_contract(source)
+    c = get_contract(source)
+    assert c.t() == expected
+
+
+@pytest.mark.parametrize("op,expected", [("&=", 0), ("|=", 7), ("^=", 7)])
+def test_augassign_bitwise_overlapping_rhs_prim_word(get_contract, op, expected):
+    source = f"""
+x: uint256
+
+@internal
+def w() -> uint256:
+    self.x = 3
+    return 1
+
+@external
+def t() -> uint256:
+    self.x = 6
+    self.x {op} self.w()
+    return self.x
+    """
+    c = get_contract(source)
+    assert c.t() == expected
 
 
 @pytest.mark.parametrize(
