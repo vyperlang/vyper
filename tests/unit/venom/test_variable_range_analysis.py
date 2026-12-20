@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from vyper.venom.analysis import IRAnalysesCache
 from vyper.venom.analysis.variable_range import VariableRangeAnalysis
 from vyper.venom.analysis.variable_range.evaluators import eval_sdiv, eval_smod
@@ -7,11 +9,11 @@ from vyper.venom.analysis.variable_range.value_range import SIGNED_MAX, SIGNED_M
 from vyper.venom.parser import parse_venom
 
 
-def _analyze(source: str):
+def _analyze(source: str, *, refine_assertions: bool = False):
     ctx = parse_venom(source)
     fn = next(iter(ctx.functions.values()))
     analyses = IRAnalysesCache(fn)
-    analysis = analyses.request_analysis(VariableRangeAnalysis)
+    analysis = analyses.request_analysis(VariableRangeAnalysis, refine_assertions=refine_assertions)
     return analysis, fn
 
 
@@ -106,6 +108,100 @@ def test_eq_branch_sets_constant():
     rng = analysis.get_range(x_var, use_inst)
     assert rng.lo == 5
     assert rng.hi == 5
+
+
+@pytest.mark.parametrize("opcode", ["assert", "assert_unreachable"])
+def test_assert_refines_only_its_continuation(opcode):
+    analysis, fn = _analyze(
+        f"""
+        function test {{
+        entry:
+            %x = source
+            %take = source
+            jnz %take, @check, @join
+        check:
+            %upper = shr 8, %x
+            %ok = iszero %upper
+            {opcode} %ok
+            jmp @join
+        join:
+            stop
+        }}
+        """,
+        refine_assertions=True,
+    )
+    x = fn.entry.instructions[0].output
+    _, _, guard, jump = fn.get_basic_block("check").instructions
+    assert analysis.get_range(x, guard).is_top
+    assert analysis.get_range(x, jump) == ValueRange.iv(0, 255)
+    assert analysis.get_range(x, fn.get_basic_block("join").instructions[0]).is_top
+
+
+@pytest.mark.parametrize("condition", ["lt %x, 5", "gt 5, %x"])
+def test_unsigned_comparison_on_empty_range(condition):
+    analysis, fn = _analyze(
+        f"""
+        function test {{
+        entry:
+            %x = source
+            %upper = shr 8, %x
+            %fits = iszero %upper
+            assert %fits
+            %large = gt %x, 255
+            jnz %large, @dead, @exit
+        dead:
+            %c = {condition}
+            jnz %c, @small, @exit
+        small:
+            stop
+        exit:
+            stop
+        }}
+        """,
+        refine_assertions=True,
+    )
+    x = fn.entry.instructions[0].output
+    assert analysis.get_range(x, fn.get_basic_block("small").instructions[0]).is_empty
+
+
+@pytest.mark.parametrize("bits", [0, 1, 7, 8, 160, 248, 255, 256, 2**256 - 1])
+def test_zero_right_shift_refines_input(bits):
+    analysis, fn = _analyze(
+        f"""
+        function test {{
+        entry:
+            %x = source
+            %upper = shr {bits}, %x
+            %fits = iszero %upper
+            assert %fits
+            stop
+        }}
+        """,
+        refine_assertions=True,
+    )
+    x, _, _, guard, stop = fn.entry.instructions
+    expected = ValueRange.iv(0, (1 << bits) - 1) if bits < 256 else ValueRange.top()
+    assert analysis.get_range(x.output, guard).is_top
+    assert analysis.get_range(x.output, stop) == expected
+
+
+def test_zero_right_shift_with_unknown_shift_keeps_input_range():
+    analysis, fn = _analyze(
+        """
+        function test {
+        entry:
+            %x = source
+            %bits = source
+            %upper = shr %bits, %x
+            %fits = iszero %upper
+            assert %fits
+            stop
+        }
+        """,
+        refine_assertions=True,
+    )
+    x = fn.entry.instructions[0].output
+    assert analysis.get_range(x, fn.entry.instructions[-1]).is_top
 
 
 def test_lt_boundary_zero_true_branch_is_bottom():
@@ -1779,6 +1875,42 @@ def test_signextend_then_unsigned_comparison():
     assert under_range.hi <= 199 or under_range.is_top
 
 
+@pytest.mark.parametrize("op, start", [("sub", 10), ("add", 245)])
+def test_widening_bounds_checked_loop_visits(op, start):
+    # The check bounds the back edge to [0, 255]. Each trip through the
+    # analysis can tighten one endpoint by one, even for a short loop.
+    analysis, fn = _analyze(
+        f"""
+        function test {{
+        entry:
+            %initial = {start}
+            jmp @loop
+        loop:
+            %x = phi @entry, %initial, @body, %next
+            %again = source
+            jnz %again, @body, @exit
+        body:
+            %next = {op} %x, 1
+            %upper = shr 8, %next
+            %fits = iszero %upper
+            assert %fits
+            jmp @loop
+        exit:
+            stop
+        }}
+        """,
+        refine_assertions=True,
+    )
+    loop = fn.get_basic_block("loop")
+    assert analysis._visit_count[loop] <= analysis.WIDEN_THRESHOLD + 2
+    x = loop.instructions[0].output
+    rng = analysis.get_range(x, loop.instructions[-1])
+    if op == "sub":
+        assert rng.lo == 0 and start <= rng.hi <= 255
+    else:
+        assert 0 <= rng.lo <= start and rng.hi == 255
+
+
 def test_loop_counter_bounds():
     """Test that loop counter ranges are properly tracked through back edges."""
     analysis, fn = _analyze("""
@@ -2374,3 +2506,156 @@ def test_sdiv_by_divisor_narrowed_to_unsigned_constant():
     assert d_rng == ValueRange.constant(word)
     rng = analysis.get_range(sdiv_inst.output, big.instructions[-1])
     assert rng.is_top or rng.lo <= -49 <= rng.hi, f"-49 excluded from {rng}"
+
+
+def test_sgt_false_branch_keeps_negative_words_of_unsigned_range():
+    """
+    GH 5012: `and %a, -2` is ranged as [0, 2**256 - 2], whose words above
+    SIGNED_MAX are negative when read as signed. The false edge of
+    `sgt %x, 0` clamped the raw bounds to [0, 0] and dropped them.
+    """
+    analysis, fn = _analyze("""
+        function test {
+        entry:
+            %a = calldataload 0
+            %x = and %a, -2
+            %c = sgt %x, 0
+            jnz %c, @pos, @nonpos
+        nonpos:
+            %sink = add %x, 0
+            stop
+        pos:
+            stop
+        }
+        """)
+
+    x_var = fn.get_basic_block("entry").instructions[1].output
+    sink = fn.get_basic_block("nonpos").instructions[0]
+    rng = analysis.get_range(x_var, sink)
+    assert rng.lo <= -2 and rng.hi >= 0, f"-2 excluded from {rng}"
+
+
+def test_slt_false_branch_with_literal_on_left_keeps_negative_words():
+    """`slt 5, %x` false means x <= 5 signed, which includes x = -2."""
+    analysis, fn = _analyze("""
+        function test {
+        entry:
+            %a = calldataload 0
+            %x = and %a, -2
+            %c = slt 5, %x
+            jnz %c, @big, @small
+        small:
+            %sink = add %x, 0
+            stop
+        big:
+            stop
+        }
+        """)
+
+    x_var = fn.get_basic_block("entry").instructions[1].output
+    sink = fn.get_basic_block("small").instructions[0]
+    rng = analysis.get_range(x_var, sink)
+    assert rng.lo <= -2 and rng.hi >= 4, f"-2 excluded from {rng}"
+
+
+def test_slt_narrows_range_above_signed_max_as_negative():
+    """
+    A range lying entirely above SIGNED_MAX holds only negative words, so
+    signed narrowing can keep it, shifted to signed representation.
+    """
+    word = 2**256 - 5
+    analysis, fn = _analyze(f"""
+        function test {{
+        entry:
+            %a = calldataload 0
+            %x = and %a, -2
+            %c = lt %x, {word}
+            jnz %c, @exit, @high
+        high:
+            %s = slt %x, -3
+            jnz %s, @neg, @exit
+        neg:
+            %sink = add %x, 0
+            stop
+        exit:
+            stop
+        }}
+        """)
+
+    x_var = fn.get_basic_block("entry").instructions[1].output
+    high = fn.get_basic_block("high").instructions[0]
+    assert analysis.get_range(x_var, high) == ValueRange.iv(word, 2**256 - 2)
+    sink = fn.get_basic_block("neg").instructions[0]
+    assert analysis.get_range(x_var, sink) == ValueRange.iv(-5, -4)
+
+
+def test_eq_var_var_intersects_across_representations():
+    """
+    [0, 2**256 - 2] and [-5, 3] share the words -5..-2 and 0..3, but a raw
+    max/min intersection gave [0, 3].
+    """
+    analysis, fn = _analyze("""
+        function test {
+        entry:
+            %a = calldataload 0
+            %x = and %a, -2
+            %b = calldataload 32
+            %y = signextend 0, %b
+            %above = sgt %y, 3
+            jnz %above, @exit, @check
+        check:
+            %below = slt %y, -5
+            jnz %below, @exit, @cmp
+        cmp:
+            %e = eq %x, %y
+            jnz %e, @same, @exit
+        same:
+            %sink = add %x, 0
+            stop
+        exit:
+            stop
+        }
+        """)
+
+    x_var = fn.get_basic_block("entry").instructions[1].output
+    sink = fn.get_basic_block("same").instructions[0]
+    assert analysis.get_range(x_var, sink) == ValueRange.iv(-5, 3)
+
+
+def test_as_signed():
+    assert ValueRange.iv(0, SIGNED_MAX).as_signed() == ValueRange.iv(0, SIGNED_MAX)
+    assert ValueRange.iv(-5, 3).as_signed() == ValueRange.iv(-5, 3)
+    assert ValueRange.iv(2**256 - 10, 2**256 - 1).as_signed() == ValueRange.iv(-10, -1)
+    assert ValueRange.iv(0, 2**256 - 2).as_signed().is_top
+    assert ValueRange.iv(-5, SIGNED_MAX + 1).as_signed().is_top
+    assert ValueRange.empty().as_signed().is_empty
+    assert ValueRange.top().as_signed().is_top
+
+
+def test_signed_branch_preserves_unsigned_lower_bound():
+    analysis, fn = _analyze(f"""
+        function test {{
+        entry:
+            %a = calldataload 0
+            %x = mod %a, {SIGNED_MAX + 2}
+            %small = lt %x, 10
+            jnz %small, @exit, @check
+        check:
+            %positive = sgt %x, 0
+            jnz %positive, @pos, @exit
+        pos:
+            stop
+        exit:
+            stop
+        }}
+        """)
+    x = fn.entry.instructions[1].output
+    use = fn.get_basic_block("pos").instructions[0]
+    assert analysis.get_range(x, use) == ValueRange.iv(10, SIGNED_MAX)
+
+
+def test_intersect_preserves_contained_mixed_interval():
+    outer = ValueRange.iv(-2, SIGNED_MAX + 2)
+    inner = ValueRange.iv(-1, SIGNED_MAX + 1)
+    assert inner.intersect(inner) == inner
+    assert inner.intersect(outer) == outer.intersect(inner) == inner

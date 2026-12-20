@@ -379,10 +379,13 @@ class VyperNode:
         return self.get_ancestor(Module)
 
     def get_id_dict(self):
+        # synthetic nodes (e.g. public getters) have no node_id of their own;
+        # point at the node they were generated from
+        node = self.get_original_node()
         source_id = None
-        if self.module_node is not None:
-            source_id = self.module_node.source_id
-        return {"node_id": self.node_id, "source_id": source_id}
+        if node.module_node is not None:
+            source_id = node.module_node.source_id
+        return {"node_id": node.node_id, "source_id": source_id}
 
     @property
     def is_literal_value(self):
@@ -866,17 +869,34 @@ class Hex(Constant):
     Attributes
     ----------
     value : str
+        Value of the node, represented as a normalized lowercase string.
+    original_value : str
         Value of the node, represented as a string taken directly from the contract source.
     """
 
-    __slots__ = ()
+    __slots__ = ("original_value",)
+
+    def __init__(self, parent: Optional["VyperNode"] = None, **kwargs: dict):
+        super().__init__(parent, **kwargs)
+        # AST copies and folded-value snapshots can rebuild Hex from existing fields.
+        # Preserve the source spelling when it is already available.
+        self.original_value = getattr(self, "original_value", self.value)
+        self.value = self.value.lower()
+        # the two fields come from untrusted input when importing an AST dict.
+        # checksums are validated against `original_value` while codegen uses
+        # `value`, so they must spell the same literal.
+        if self.original_value.lower() != self.value:
+            raise CompilerPanic(
+                f"Hex node `original_value` {self.original_value} "
+                f"does not match `value` {self.value}"
+            )
 
     def validate(self):
-        if len(self.value) % 2:
+        if len(self.original_value) % 2:
             raise InvalidLiteral("Hex notation requires an even number of digits", self)
 
-        if self.value.startswith("0X"):
-            hint = f"Did you mean `0x{self.value[2:]}`?"
+        if self.original_value.startswith("0X"):
+            hint = f"Did you mean `0x{self.original_value[2:]}`?"
             raise InvalidLiteral("Hex literal begins with 0X!", self, hint=hint)
 
     @property
