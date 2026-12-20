@@ -109,6 +109,7 @@ class LivenessAnalysis(IRAnalysis):
             return liveness
 
         post_phi_liveness = self.liveness_in_vars(target)
+        phi_outputs = {phi.output for phi in phis}
 
         # Map every phi operand (from all sources) to its phi index,
         # and record the matching operand from `source` for each phi.
@@ -131,7 +132,7 @@ class LivenessAnalysis(IRAnalysis):
                     placed.add(phi_idx)
                     result.add(phi_matching[phi_idx])
                 # else: skip subsequent operands of same phi
-                if var in post_phi_liveness:
+                if var in post_phi_liveness and var not in phi_outputs:
                     result.add(var)
             else:
                 result.add(var)
