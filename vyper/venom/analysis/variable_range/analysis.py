@@ -41,11 +41,13 @@ class VariableRangeAnalysis(IRAnalysis):
     _exit_state: dict[IRBasicBlock, Optional[RangeState]]  # range state at block exit
     _inst_entry_env: dict[IRInstruction, RangeState]  # range state before each instruction
     _visit_count: dict[IRBasicBlock, int]  # number of times block visited (for widening)
+    asserted_ranges: dict[IRInstruction, ValueRange]  # input range after each width check
 
     # after this many visits to a block, start applying widening
     WIDEN_THRESHOLD = 2
 
-    def analyze(self) -> None:
+    def analyze(self, *, refine_assertions: bool = False) -> None:
+        self._refine_assertions = refine_assertions
         self.cfg = self.analyses_cache.request_analysis(CFGAnalysis)
         self.dfg = self.analyses_cache.request_analysis(DFGAnalysis)
 
@@ -53,6 +55,7 @@ class VariableRangeAnalysis(IRAnalysis):
         self._exit_state = {bb: None for bb in self.function.get_basic_blocks()}
         self._inst_entry_env = {}
         self._visit_count = {bb: 0 for bb in self.function.get_basic_blocks()}
+        self.asserted_ranges = {}
 
         worklist = deque([self.function.entry])
 
@@ -123,6 +126,9 @@ class VariableRangeAnalysis(IRAnalysis):
         for inst in bb.instructions:
             self._inst_entry_env[inst] = self._copy_state(env)
 
+            if self._refine_assertions and inst.opcode in ("assert", "assert_unreachable"):
+                self._apply_width_check(inst, env)
+
             if inst.opcode == "phi" or not inst.has_outputs:
                 continue
 
@@ -131,6 +137,32 @@ class VariableRangeAnalysis(IRAnalysis):
                 self._write_range(env, output, new_range)
 
         return env
+
+    def _apply_width_check(self, inst: IRInstruction, env: RangeState) -> None:
+        # The unsigned ABI check asserts iszero(shr(bits, x)). On success
+        # the high bits of x are zero, so unsigned comparisons can narrow x.
+        test = self.dfg.get_producing_instruction(inst.operands[0])
+        if test is None or test.opcode != "iszero":
+            return
+        shift = self.dfg.get_producing_instruction(test.operands[0])
+        if shift is None or shift.opcode != "shr":
+            return
+        value, bits = shift.operands
+        if not isinstance(value, IRVariable) or not isinstance(bits, IRLiteral):
+            return
+        width = wrap256(bits.value)
+        if width >= 256:
+            return
+
+        bound = ValueRange.iv(0, (1 << width) - 1)
+        narrowed = _operand_range(value, env).intersect(bound)
+        if self._visit_count[inst.parent] > self.WIDEN_THRESHOLD:
+            # A check inside a loop can tighten one endpoint per visit.
+            # Widen only this fact, retaining the bound proved by the check.
+            old = self.asserted_ranges[inst]
+            narrowed = self._widen_range(old, old.union(narrowed)).intersect(bound)
+        self.asserted_ranges[inst] = narrowed
+        self._write_range(env, value, narrowed)
 
     def _evaluate_inst(self, inst: IRInstruction, env: RangeState) -> ValueRange:
         """
@@ -188,6 +220,9 @@ class VariableRangeAnalysis(IRAnalysis):
             return state
 
         cond, true_label, false_label = term.operands
+        # If both outcomes reach the same block, neither constrains its inputs.
+        if true_label == false_label:
+            return state
         branch: Optional[bool] = None
         if isinstance(true_label, IRLabel) and true_label.value == succ.label.value:
             branch = True
@@ -323,6 +358,8 @@ class VariableRangeAnalysis(IRAnalysis):
 
         if isinstance(lhs, IRVariable) and isinstance(rhs, IRLiteral):
             current = state.get(lhs, ValueRange.top())
+            if current.is_empty:
+                return state
             bound = wrap256(rhs.value, signed=signed)
             # For unsigned comparisons with ranges that could include negatives
             if not signed and (current.is_top or current.lo < 0):
@@ -342,6 +379,8 @@ class VariableRangeAnalysis(IRAnalysis):
             )
         elif isinstance(lhs, IRLiteral) and isinstance(rhs, IRVariable):
             current = state.get(rhs, ValueRange.top())
+            if current.is_empty:
+                return state
             bound = wrap256(lhs.value, signed=signed)
             # Same logic but with left_side=False (bound on left of comparison)
             # lt: bound < var, so var > bound => gt semantics for var
