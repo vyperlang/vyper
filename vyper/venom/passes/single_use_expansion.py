@@ -22,7 +22,13 @@ class SingleUseExpansion(IRPass):
 
     def run_pass(self):
         self.dfg = self.analyses_cache.request_analysis(DFGAnalysis)
-        self.liveness = self.analyses_cache.request_analysis(LivenessAnalysis)
+        liveness = self.analyses_cache.request_analysis(LivenessAnalysis)
+        # take each block's live-in after its phis before any edit: the
+        # edge copies inserted below are not in the liveness results, and
+        # one can become the first non-phi instruction of its block
+        self.live_after_phis = {
+            bb: liveness.liveness_in_vars(bb) for bb in self.function.get_basic_blocks()
+        }
         self.updater = InstUpdater(self.dfg)
         for bb in self.function.get_basic_blocks():
             self._process_bb(bb)
@@ -38,7 +44,10 @@ class SingleUseExpansion(IRPass):
                 self._process_phi(inst)
                 i += 1
                 continue
-            if inst.opcode in ("assign", "offset") or inst.is_param:
+            # the bound of `initial_fmp` is an assembler immediate, like the
+            # operands of `offset`: hoisting it into an assign would break
+            # the emitter's literal requirement
+            if inst.opcode in ("assign", "offset", "initial_fmp") or inst.is_param:
                 i += 1
                 continue
 
@@ -81,7 +90,7 @@ class SingleUseExpansion(IRPass):
             # the var must also be dead after the phis: if it is live-in
             # at this block (i.e. used past the phi, e.g. in a successor),
             # the phi must not consume it, so it gets an edge copy too
-            live_after = var in self.liveness.liveness_in_vars(inst.parent)
+            live_after = var in self.live_after_phis[inst.parent]
             if len(uses) == 1 and not live_after:
                 continue
 

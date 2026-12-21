@@ -163,6 +163,33 @@ def abi_encode(d: DynArray[uint256, 3], ensure_tuple: bool, include_method_id: b
     )
 
 
+def test_abi_encode_dynamic_tuple(get_contract):
+    code = """
+@external
+def abi_encode(s: String[5], x: uint256, ensure_tuple: bool, include_method_id: bool) -> Bytes[196]:
+    t: (String[5], uint256) = (s, x)
+    if ensure_tuple:
+        if not include_method_id:
+            return abi_encode(t) # default ensure_tuple=True
+        return abi_encode(t, method_id=0xdeadbeef)
+    else:
+        if not include_method_id:
+            return abi_encode(t, ensure_tuple=False)
+        return abi_encode(t, ensure_tuple=False, method_id=0xdeadbeef)
+    """
+    c = get_contract(code)
+
+    method_id = 0xDEADBEEF.to_bytes(4, "big")
+
+    arg = ("abc", 7)
+    unwrapped = abi.encode("(string,uint256)", arg)
+    wrapped = abi.encode("((string,uint256))", (arg,))
+    assert c.abi_encode(*arg, False, False).hex() == unwrapped.hex()
+    assert c.abi_encode(*arg, True, False).hex() == wrapped.hex()
+    assert c.abi_encode(*arg, False, True).hex() == (method_id + unwrapped).hex()
+    assert c.abi_encode(*arg, True, True).hex() == (method_id + wrapped).hex()
+
+
 def test_abi_encode_snapshots_bounded_dynarray_before_later_mutation(get_contract):
     code = """
 @external
@@ -417,3 +444,36 @@ def foo() -> Bytes[32]:
     """
     with pytest.raises(StructureException, match="abi_encode expects at least one argument"):
         compile_code(code)
+
+
+def test_abi_encode_hexbytes_method_id(get_contract):
+    # GH issue 5018
+    code = """
+SELECTOR: constant(Bytes[4]) = x"cafebabe"
+
+@external
+def literal(x: uint256) -> Bytes[36]:
+    return abi_encode(x, method_id=x"deadbeef")
+
+@external
+def folded(x: uint256) -> Bytes[36]:
+    return abi_encode(x, method_id=SELECTOR)
+    """
+    c = get_contract(code)
+    payload = abi.encode("uint256", 123)
+    assert c.literal(123) == bytes.fromhex("deadbeef") + payload
+    assert c.folded(123) == bytes.fromhex("cafebabe") + payload
+
+
+def test_abi_encode_short_method_id_constant(get_contract):
+    # Bytes[4] accepts a shorter hex literal. Folding that into method_id
+    # used to panic in codegen instead of reporting a bad literal.
+    code = """
+SELECTOR: constant(Bytes[4]) = x"ab"
+
+@external
+def folded(x: uint256) -> Bytes[36]:
+    return abi_encode(x, method_id=SELECTOR)
+    """
+    with pytest.raises(StructureException, match="4 byte"):
+        get_contract(code)
