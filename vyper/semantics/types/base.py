@@ -102,6 +102,7 @@ class VyperType:
     _equality_attrs: Optional[Tuple] = None
     _is_array_type: bool = False
     _is_bytestring: bool = False  # is it a bytes or a string?
+    _is_non_value: bool = False
 
     is_valid_element_type: bool = False
     _as_hashmap_key: bool = False
@@ -298,7 +299,7 @@ class VyperType:
         -------
         None. A failed validation must raise an exception.
         """
-        if not isinstance(node.op, (vy_ast.Eq, vy_ast.NotEq)):
+        if not isinstance(node.op, (vy_ast.Eq, vy_ast.NotEq)) or self._is_non_value:
             self._raise_invalid_op(node)
 
     def validate_numeric_op(

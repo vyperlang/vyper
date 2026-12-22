@@ -208,6 +208,10 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
                 raise TypeMismatch(
                     "Cannot perform membership comparison between dislike types", node
                 )
+            if any(i._is_non_value for i in left):
+                raise InvalidOperation(
+                    "Left operand in membership comparison cannot be non-value", node.left
+                )
         else:
             types_list = type_supremum(left, right)
             _validate_op(node, types_list, "validate_comparator")

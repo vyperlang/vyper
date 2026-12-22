@@ -89,6 +89,7 @@ class BuiltinFunctionT(VyperType):
     _return_type: Optional[VyperType] = None
     _equality_attrs = ("_id",)
     _is_terminus = False
+    _is_non_value = True
     mutability: StateMutability = StateMutability.PURE
 
     @property
