@@ -780,6 +780,11 @@ class FunctionAnalyzer(VyperNodeVisitorBase[None]):
             self.expr_visitor.visit(arg, target_type)
 
     def _analyse_list_iter(self, target_node, iter_node, target_type):
+        # for <target_node>: <target_type> in <iter_node>
+
+        # TODO: this whole function should boil down to:
+        # validate_expected_type(iter_node, (SArrayT(target_type, <any>),DArrayT(target_type, INF)))
+
         # iteration over a variable or literal list
         iter_val = iter_node.reduced()
 
@@ -803,8 +808,6 @@ class FunctionAnalyzer(VyperNodeVisitorBase[None]):
             except (InvalidType, StructureException):
                 raise InvalidType("Not an iterable type", iter_node)
 
-        # CMC 2024-02-09 TODO: use validate_expected_type once we have DArrays
-        # with generic length.
         if not isinstance(iter_type, (DArrayT, SArrayT)):
             raise InvalidType("Not an iterable type", iter_node)
 
@@ -816,7 +819,11 @@ class FunctionAnalyzer(VyperNodeVisitorBase[None]):
             # Isn't the expected type the target type ?
             raise TypeMismatch(f"Expected type of {iter_type.value_type}", target_node)
 
-        self.expr_visitor.visit(iter_node, iter_type)
+        # widen the type
+        # this replaces a type which can contain wildcards with one which cannot
+        expected = type(iter_type)(target_type, iter_type.length)
+
+        self.expr_visitor.visit(iter_node, expected)
 
         # get the root varinfo from iter_val in case we need to peer
         # through folded constants
@@ -1024,7 +1031,7 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
 
         # keep the wildcards of list literal and ternary operands, so that
         # `typ` fixes them instead of the first operand
-        possible_types = get_possible_types_from_node(node, keep_wildcards=True)
+        possible_types = get_possible_types_from_node(node)
 
         candidates = [t for t in possible_types if t.is_subtype_of(typ)]
         assert len(candidates) == 1
@@ -1415,6 +1422,12 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
                     assert isinstance(index, vy_ast.Int)  # help mypy
                     value_type = possible_type.member_types[index.value]
                 else:
+                    # skip arrays containing wildcards,
+                    # since they might get transformed into invalid ones later
+                    # TODO: these types should really not be created in the first place
+                    if isinstance(possible_type, SArrayT) and possible_type.value_type.has_wildcard:
+                        continue
+
                     assert isinstance(possible_type, (SArrayT, DArrayT, HashMapT))
                     value_type = possible_type.value_type
 

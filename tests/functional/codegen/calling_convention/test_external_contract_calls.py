@@ -2754,7 +2754,7 @@ def forward(addr: address):
     assert target.stored() == expected
 
 
-@pytest.mark.parametrize("returned,ok", [(b"h", True), (b"hello", False)])
+@pytest.mark.parametrize("returned", [b"h", b"hello"])
 @pytest.mark.parametrize(
     "base,call_index",
     [
@@ -2763,7 +2763,7 @@ def forward(addr: address):
     ],
 )
 def test_subscripted_list_literal_wildcard_call_element(
-    get_contract, tx_failed, base, call_index, returned, ok
+    get_contract, tx_failed, base, call_index, returned
 ):
     # the subscript does not pass the parameter's bound on to the list, so the
     # other element fixes the bound of the call return, whichever comes first
@@ -2792,10 +2792,6 @@ def forward(addr: address, i: uint256):
 
     target = get_contract(target_code)
     caller = get_contract(caller_code)
-    if not ok:
-        with tx_failed():
-            caller.forward(target.address, call_index)
-        return
 
     caller.forward(target.address, call_index)
     assert target.x() == returned

@@ -1490,10 +1490,8 @@ def f(a: address, xs: DynArray[Bytes[1], 2], cond: bool):
     with pytest.raises(TypeMismatch) as excinfo:
         compiler.compile_code(code)
 
-    count = len(elements)
     assert excinfo.value.message == (
-        "Expected DynArray[DynArray[Bytes[2], 1], ...] but literal can only be cast as "
-        f"DynArray[Bytes[2], 2][{count}] or DynArray[DynArray[Bytes[2], 2], {count}]."
+        "Given reference has type DynArray[Bytes[1], 2], expected DynArray[Bytes[2], 1]"
     )
 
 
@@ -1589,7 +1587,12 @@ def f(a: address, c: bool, d: bool):
 @pytest.mark.parametrize(
     "base", ['[b"x", staticcall I(a).source()]', '[staticcall I(a).source(), b"x"]']
 )
-def test_subscripted_list_literal_wildcard_call_element_types(base):
+def test_subscripted_list_literal_wildcard_call_element_types(
+    base, experimental_codegen, compiler_settings
+):
+    if not experimental_codegen:
+        pytest.skip("unbounded sequence types require --experimental-codegen")
+
     # the subscript does not pass its type on to the list, so the other
     # element fixes the wildcard of the call return, whichever comes first
     code = f"""
@@ -1601,13 +1604,14 @@ interface I:
 def f(a: address, i: uint256):
     extcall I(a).sink({base}[i])
     """
-    module = compiler.CompilerData(code).annotated_vyper_module
-    (node,) = module.get_descendants(vy_ast.List)
-    assert node._metadata["type"] == SArrayT(BytesT(1), 2)
-    assert _call_return_types(node)["source"] == BytesT(1)
+    data = compiler.CompilerData(code, settings=compiler_settings)
 
-    for experimental_codegen in (False, True):
-        compiler.compile_code(code, settings=Settings(experimental_codegen=experimental_codegen))
+    # trigger all phases until bytecode
+    assert data.bytecode
+
+    (node,) = data.annotated_vyper_module.get_descendants(vy_ast.List)
+    assert node._metadata["type"] == DArrayT(BytesT(INF), 2)
+    assert _call_return_types(node)["source"] == BytesT(INF)
 
 
 @pytest.mark.parametrize(
@@ -1617,7 +1621,12 @@ def f(a: address, i: uint256):
         "staticcall I(a).source() if c else staticcall I(a).bounded()",
     ],
 )
-def test_for_loop_ternary_iterable_wildcard_call_arm_types(iterable):
+def test_for_loop_ternary_iterable_wildcard_call_arm_types(
+    iterable, experimental_codegen, compiler_settings
+):
+    if not experimental_codegen:
+        pytest.skip("unbounded sequence types require --experimental-codegen")
+
     # the loop variable does not pass its type on to the iterable, so the
     # other arm fixes the wildcards of the call return, whichever comes first
     code = f"""
@@ -1632,13 +1641,17 @@ def f(a: address, c: bool) -> uint256:
         n += len(x)
     return n
     """
-    module = compiler.CompilerData(code).annotated_vyper_module
-    (node,) = module.get_descendants(vy_ast.IfExp)
-    assert node._metadata["type"] == DArrayT(BytesT(10), 2)
-    assert _call_return_types(node)["source"] == DArrayT(BytesT(10), 2)
+    data = compiler.CompilerData(code, settings=compiler_settings)
 
-    for experimental_codegen in (False, True):
-        compiler.compile_code(code, settings=Settings(experimental_codegen=experimental_codegen))
+    # trigger all phases until bytecode
+    assert data.bytecode
+
+    (node,) = data.annotated_vyper_module.get_descendants(vy_ast.IfExp)
+
+    # Bytes[10] because that is the type of `x`
+    # INF because one of the options is `...`, so the length is unknown
+    assert node._metadata["type"] == DArrayT(BytesT(10), INF)
+    assert _call_return_types(node)["source"] == DArrayT(BytesT(10), INF)
 
 
 def test_wildcard_call_return_wider_expected_type():

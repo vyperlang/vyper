@@ -31,10 +31,8 @@ def test_wildcard_supremum_respects_alternative_types():
     narrow = DArrayT(BytesT(1), 2)
     branches = ([DArrayT(BytesT(WILDCARD), 1)], [DArrayT(BytesT(1), WILDCARD)], [short, narrow])
     for order in permutations(branches):
-        assert set(multitype_supremum(*order)) == {short, narrow}
-        assert multitype_supremum(*order, keep_wildcards=True) == [
-            DArrayT(BytesT(WILDCARD), WILDCARD)
-        ]
+        assert set(multitype_supremum(*order)) == {DArrayT(BytesT(WILDCARD), WILDCARD)}
+        assert multitype_supremum(*order) == [DArrayT(BytesT(WILDCARD), WILDCARD)]
 
 
 def test_list_supertype_can_follow_incomparable_elements():
@@ -60,6 +58,7 @@ def test_list_bound_inference_uses_linear_subtype_checks(
     widest = branches[-1]
     if with_wildcard:
         branches.insert(0, element_types(WILDCARD))
+        widest = element_types(WILDCARD)
 
     checks = 0
     compare = VyperType.is_subtype_of

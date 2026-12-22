@@ -62,23 +62,16 @@ def is_smaller(a: LengthUpperBound, b: LengthUpperBound) -> bool:
     return a <= b
 
 
-def inf_max(
-    a: LengthUpperBound, b: LengthUpperBound, *, keep_wildcards: bool = False
-) -> LengthUpperBound:
+def inf_max(a: LengthUpperBound, b: LengthUpperBound) -> LengthUpperBound:
     """
     b if a < b else a, but where a and b can also be infinity or wildcards
-    """
-    if a is WILDCARD:
-        if keep_wildcards:
-            return WILDCARD
-        else:
-            return b
 
-    if b is WILDCARD:
-        if keep_wildcards:
-            return WILDCARD
-        else:
-            return a
+    since for any `n != ...`: `... <= n` and `n <= ...` are both true, we have a choice to make
+    we always choose the wildcard, as otherwise we would erase the information that one of the input
+    is arbitrarily large
+    """
+    if a is WILDCARD or b is WILDCARD:
+        return WILDCARD
 
     if is_smaller(a, b):
         return b
