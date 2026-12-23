@@ -176,3 +176,28 @@ def foo() -> bool:
     """
     c = get_contract(code)
     assert c.foo() is True
+
+
+def test_ec_result_subscript(get_contract):
+    code = """
+@external
+def add_x(x: uint256[2], y: uint256[2]) -> uint256:
+    return ecadd(x, y)[0]
+
+@external
+def add_y(x: uint256[2], y: uint256[2]) -> uint256:
+    return ecadd(x, y)[1]
+
+@external
+def mul_x(x: uint256[2], s: uint256) -> uint256:
+    return ecmul(x, s)[0]
+
+@external
+def mul_y(x: uint256[2], s: uint256) -> uint256:
+    return ecmul(x, s)[1]
+    """
+    c = get_contract(code)
+    assert c.add_x(G1, G1) == G1_times_two[0]
+    assert c.add_y(G1, G1) == G1_times_two[1]
+    assert c.mul_x(G1, 3) == G1_times_three[0]
+    assert c.mul_y(G1, 3) == G1_times_three[1]
