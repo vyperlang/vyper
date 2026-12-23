@@ -28,9 +28,9 @@ from vyper.semantics.analysis.imports import resolve_imports
 from vyper.semantics.types.function import ContractFunctionT
 from vyper.semantics.types.module import ModuleT
 from vyper.typing import StorageLayout
-from vyper.utils import ERC5202_PREFIX, sha256sum
+from vyper.utils import EIP_170_LIMIT, ERC5202_PREFIX, sha256sum
 from vyper.venom import generate_assembly_experimental
-from vyper.warnings import VyperWarning, vyper_warn
+from vyper.warnings import ContractSizeLimit, VyperWarning, vyper_warn
 
 DEFAULT_CONTRACT_PATH = PurePath("VyperContract.vy")
 
@@ -354,7 +354,19 @@ class CompilerData:
 
     @_compiler_phase
     def _bytecode_runtime(self) -> tuple[bytes, dict[str, Any]]:
-        return generate_bytecode(self.assembly_runtime)
+        bytecode_runtime, source_map = generate_bytecode(self.assembly_runtime)
+
+        # NOTE: we should actually add the size of the immutables section to this.
+        if len(bytecode_runtime) > EIP_170_LIMIT:
+            vyper_warn(
+                ContractSizeLimit(
+                    "Length of compiled bytecode is bigger than Ethereum contract size limit "
+                    "(see EIP-170: https://eips.ethereum.org/EIPS/eip-170): "
+                    f"{len(bytecode_runtime)}b > {EIP_170_LIMIT}b"
+                )
+            )
+
+        return bytecode_runtime, source_map
 
     @property
     def bytecode_runtime(self) -> bytes:
