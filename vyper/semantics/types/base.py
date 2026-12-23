@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional, Tuple, TypeGuard, Union
 from vyper import ast as vy_ast
 from vyper.abi_types import ABIType
 from vyper.ast.identifiers import validate_identifier
+from vyper.compiler.settings import get_global_settings
 from vyper.exceptions import (
     CompilerPanic,
     InvalidLiteral,
@@ -186,7 +187,8 @@ class VyperType:
     def has_wildcard(self):
         return False
 
-    def resolve_wildcard(self):
+    def resolve_wildcard(self, node):
+        # `node` locates the error when a wildcard cannot resolve to INF
         return self
 
     @property
@@ -586,3 +588,17 @@ class TYPE_T(VyperType):
 
 def is_type_t(x: VyperType, t: type) -> TypeGuard[TYPE_T]:
     return isinstance(x, TYPE_T) and isinstance(x.typedef, t)
+
+
+def validate_wildcard_resolution(wildcard_t: VyperType, node: vy_ast.VyperNode | None) -> None:
+    """
+    Validate that replacing the wildcard by an `INF` is valid, in other words:
+    If we are not under Venom, error.
+    """
+    assert wildcard_t.has_wildcard
+    settings = get_global_settings()
+    assert settings is not None
+    if not settings.experimental_codegen:
+        msg = f"Expression has type {wildcard_t}, but nothing allows inferring a concrete length."
+        hint = "move the expression to a temporary variable with a concrete type"
+        raise StructureException(msg, node, hint=hint)

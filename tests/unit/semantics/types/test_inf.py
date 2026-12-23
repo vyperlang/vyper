@@ -34,6 +34,13 @@ from vyper.semantics.types.infinity import (
 from vyper.semantics.types.shortcuts import UINT256_T
 from vyper.semantics.types.utils import type_from_annotation
 
+GENERIC_LEGACY_MESSAGE = "unbounded sequence types require --experimental-codegen"
+WILDCARD_INF_HINT = "move the expression to a temporary variable with a concrete type"
+
+
+def _wildcard_inf_message(erroring_type):
+    return f"Expression has type {erroring_type}, but nothing allows inferring a concrete length."
+
 
 def test_inf_singleton():
     assert INF is Inf.INF
@@ -845,19 +852,26 @@ def foo() -> uint256:
 
 
 @pytest.mark.parametrize(
-    "code",
+    ("code", "legacy_message"),
     [
-        """
+        (
+            """
 @external
 def foo(x: address) -> bytes32:
     return keccak256(x.code)
         """,
-        """
+            GENERIC_LEGACY_MESSAGE,
+        ),
+        (
+            """
 @external
 def foo(x: address) -> Bytes[32]:
     return raw_call(0x0000000000000000000000000000000000000004, x.code, max_outsize=32)
         """,
-        """
+            GENERIC_LEGACY_MESSAGE,
+        ),
+        (
+            """
 interface Foo:
     def f() -> Bytes[...]: view
 
@@ -865,7 +879,10 @@ interface Foo:
 def bar(a: address) -> uint256:
     return len(staticcall Foo(a).f())
         """,
-        """
+            _wildcard_inf_message("Bytes[...]"),
+        ),
+        (
+            """
 interface Foo:
     def f() -> Bytes[...]: nonpayable
 
@@ -873,7 +890,10 @@ interface Foo:
 def bar(a: address) -> Bytes[2]:
     return slice(extcall Foo(a).f(), 0, 2)
         """,
-        """
+            _wildcard_inf_message("Bytes[...]"),
+        ),
+        (
+            """
 interface Foo:
     def f() -> Bytes[...]: view
 
@@ -881,10 +901,12 @@ interface Foo:
 def bar(a: address) -> Bytes[2]:
     return slice(staticcall Foo(a).f(), 0, 2)
         """,
+            _wildcard_inf_message("Bytes[...]"),
+        ),
     ],
 )
-def test_inf_valued_expression(compile_inf_code, code):
-    compile_inf_code(code)
+def test_inf_valued_expression(compile_inf_code, code, legacy_message):
+    compile_inf_code(code, legacy_message=legacy_message)
 
 
 def test_json_abi_extcall_slice(compile_inf_code, make_input_bundle):
@@ -907,7 +929,9 @@ def foo(x: JSONInterface) -> Bytes[2]:
     return slice(extcall x.returns_bytes(), 0, 2)
     """
     input_bundle = make_input_bundle({"JSONInterface.json": json.dumps(abi)})
-    compile_inf_code(code, input_bundle=input_bundle)
+    compile_inf_code(
+        code, legacy_message=_wildcard_inf_message("Bytes[...]"), input_bundle=input_bundle
+    )
 
 
 @pytest.mark.parametrize(
@@ -1288,18 +1312,18 @@ def f(a: address):
 
 @pytest.mark.parametrize("venom", [False, True])
 @pytest.mark.parametrize(
-    ("param_type", "arg"),
+    ("param_type", "arg", "erroring_type"),
     [
-        ("DynArray[Bytes[...], 5][1]", "[[]]"),
-        ("(DynArray[Bytes[...], 5], uint256)", "([], 1)"),
-        ("DynArray[String[...], ...][1]", "[[]]"),
-        ("(DynArray[DynArray[uint256, ...], 5], uint256)", "([], 1)"),
-        ("DynArray[DynArray[Bytes[...], 5], 5][1]", "[[[]]]"),
-        ("DynArray[Bytes[...], 5][1]", "[[]] if b else [[]]"),
-        ("(DynArray[Bytes[...], 5], uint256)", "([] if b else [], 1)"),
+        ("DynArray[Bytes[...], 5][1]", "[[]]", "Bytes[...]"),
+        ("(DynArray[Bytes[...], 5], uint256)", "([], 1)", "Bytes[...]"),
+        ("DynArray[String[...], ...][1]", "[[]]", "String[...]"),
+        ("(DynArray[DynArray[uint256, ...], 5], uint256)", "([], 1)", "DynArray[uint256, ...]"),
+        ("DynArray[DynArray[Bytes[...], 5], 5][1]", "[[[]]]", "Bytes[...]"),
+        ("DynArray[Bytes[...], 5][1]", "[[]] if b else [[]]", "Bytes[...]"),
+        ("(DynArray[Bytes[...], 5], uint256)", "([] if b else [], 1)", "Bytes[...]"),
     ],
 )
-def test_wildcard_empty_list_in_fixed_aggregate_rejected(param_type, arg, venom):
+def test_wildcard_empty_list_in_fixed_aggregate_rejected(param_type, arg, erroring_type, venom):
     code = f"""
 interface I:
     def foo(xs: {param_type}): nonpayable
@@ -1310,20 +1334,25 @@ def f(a: address, b: bool):
     """
     with pytest.raises(StructureException) as e:
         compiler.compile_code(code, settings=Settings(experimental_codegen=venom))
-    message = "Function arguments cannot contain unbounded sequence types inside aggregate types"
+    if venom:
+        message = (
+            "Function arguments cannot contain unbounded sequence types inside aggregate types"
+        )
+    else:
+        message = _wildcard_inf_message(erroring_type)
     assert e.value.message == message
 
 
 @pytest.mark.parametrize("venom", [False, True])
 @pytest.mark.parametrize(
-    "body",
+    ("body", "erroring_type"),
     [
-        "extcall I(a).foo([])",
-        "return len(staticcall I(a).src())",
-        "extcall I(a).foo(staticcall I(a).src())",
+        ("extcall I(a).foo([])", "DynArray[uint256, ...]"),
+        ("return len(staticcall I(a).src())", "DynArray[uint256, ...]"),
+        ("extcall I(a).foo(staticcall I(a).src())", "DynArray[uint256, ...]"),
     ],
 )
-def test_wildcard_static_array_element_resolving_to_inf_rejected(body, venom):
+def test_wildcard_static_array_element_resolving_to_inf_rejected(body, erroring_type, venom):
     # `DynArray[uint256, ...][2]` is a valid wildcard element, but a static
     # array holding INF has no layout, so resolving it to INF is rejected
     code = f"""
@@ -1338,7 +1367,10 @@ def f(a: address) -> uint256:
     """
     with pytest.raises(StructureException) as e:
         compiler.compile_code(code, settings=Settings(experimental_codegen=venom))
-    message = "DynArray elements cannot contain unbounded sequence types inside aggregate types"
+    if venom:
+        message = "DynArray elements cannot contain unbounded sequence types inside aggregate types"
+    else:
+        message = _wildcard_inf_message(erroring_type)
     assert e.value.message == message
 
 
@@ -1502,7 +1534,9 @@ def f(a: address, xs: DynArray[Bytes[1], 2], cond: bool):
         "[staticcall I(a).bounded(), staticcall I(a).wide()]",
     ],
 )
-def test_wildcard_arg_list_literal_wildcard_call_elements_types(arg):
+def test_wildcard_arg_list_literal_wildcard_call_elements_types(
+    arg, experimental_codegen, compiler_settings
+):
     # the element type has every wildcard of the call returns, whichever
     # comes first, and each call keeps the fixed bounds of its return type
     code = f"""
@@ -1515,7 +1549,15 @@ interface I:
 def f(a: address):
     extcall I(a).sink({arg})
     """
-    module = compiler.CompilerData(code).annotated_vyper_module
+    if not experimental_codegen:
+        with pytest.raises(StructureException) as e:
+            compiler.compile_code(code)
+        assert e.value.message == _wildcard_inf_message("Bytes[...]")
+        assert e.value.hint == WILDCARD_INF_HINT
+        return
+
+    data = compiler.CompilerData(code, settings=compiler_settings)
+    module = data.annotated_vyper_module
     (call,) = [n for n in module.get_descendants(vy_ast.Call) if n.func.get("attr") == "sink"]
     (arg_node,) = call.args
     assert arg_node._metadata["type"] == DArrayT(DArrayT(BytesT(INF), INF), 2)
@@ -1524,7 +1566,7 @@ def f(a: address):
         "bounded": DArrayT(BytesT(10), INF),
     }
 
-    compiler.compile_code(code, settings=Settings(experimental_codegen=True))
+    assert data.bytecode
 
 
 @pytest.mark.parametrize(
@@ -1590,9 +1632,6 @@ def f(a: address, c: bool, d: bool):
 def test_subscripted_list_literal_wildcard_call_element_types(
     base, experimental_codegen, compiler_settings
 ):
-    if not experimental_codegen:
-        pytest.skip("unbounded sequence types require --experimental-codegen")
-
     # the subscript does not pass its type on to the list, so the other
     # element fixes the wildcard of the call return, whichever comes first
     code = f"""
@@ -1604,6 +1643,13 @@ interface I:
 def f(a: address, i: uint256):
     extcall I(a).sink({base}[i])
     """
+    if not experimental_codegen:
+        with pytest.raises(StructureException) as e:
+            compiler.compile_code(code)
+        assert e.value.message == _wildcard_inf_message("Bytes[...]")
+        assert e.value.hint == WILDCARD_INF_HINT
+        return
+
     data = compiler.CompilerData(code, settings=compiler_settings)
 
     # trigger all phases until bytecode
@@ -1624,9 +1670,6 @@ def f(a: address, i: uint256):
 def test_for_loop_ternary_iterable_wildcard_call_arm_types(
     iterable, experimental_codegen, compiler_settings
 ):
-    if not experimental_codegen:
-        pytest.skip("unbounded sequence types require --experimental-codegen")
-
     # the loop variable does not pass its type on to the iterable, so the
     # other arm fixes the wildcards of the call return, whichever comes first
     code = f"""
@@ -1641,6 +1684,13 @@ def f(a: address, c: bool) -> uint256:
         n += len(x)
     return n
     """
+    if not experimental_codegen:
+        with pytest.raises(StructureException) as e:
+            compiler.compile_code(code)
+        assert e.value.message == _wildcard_inf_message("DynArray[Bytes[10], ...]")
+        assert e.value.hint == WILDCARD_INF_HINT
+        return
+
     data = compiler.CompilerData(code, settings=compiler_settings)
 
     # trigger all phases until bytecode
@@ -1672,27 +1722,36 @@ def f(a: address):
 
 
 @pytest.mark.parametrize(
-    "return_type,param_type,call_return_type,codegens",
+    "return_type,param_type,call_return_type,erroring_type",
     [
-        # unbounded sequence types only compile with --experimental-codegen
-        ("DynArray[Bytes[...], ...]", "DynArray[Bytes[10], ...]", DArrayT(BytesT(10), INF), [True]),
-        ("DynArray[Bytes[...], ...]", "DynArray[Bytes[...], 5]", DArrayT(BytesT(INF), 5), [True]),
         (
-            "DynArray[Bytes[...], 3]",
+            "DynArray[Bytes[...], ...]",
             "DynArray[Bytes[10], ...]",
-            DArrayT(BytesT(10), 3),
-            [False, True],
+            DArrayT(BytesT(10), INF),
+            "DynArray[Bytes[10], ...]",
         ),
+        (
+            "DynArray[Bytes[...], ...]",
+            "DynArray[Bytes[...], 5]",
+            DArrayT(BytesT(INF), 5),
+            "Bytes[...]",
+        ),
+        ("DynArray[Bytes[...], 3]", "DynArray[Bytes[10], ...]", DArrayT(BytesT(10), 3), None),
         (
             "(Bytes[...], DynArray[uint256, 3])",
             "(Bytes[10], DynArray[uint256, ...])",
             TupleT((BytesT(10), DArrayT(UINT256_T, 3))),
-            [False, True],
+            None,
         ),
     ],
 )
 def test_wildcard_call_return_passed_to_wildcard_parameter_types(
-    return_type, param_type, call_return_type, codegens
+    return_type,
+    param_type,
+    call_return_type,
+    erroring_type,
+    experimental_codegen,
+    compiler_settings,
 ):
     # the fixed lengths of the parameter fix the wildcards of the return type,
     # and a length which is a wildcard in both is unbounded
@@ -1705,38 +1764,45 @@ interface I:
 def f(a: address):
     extcall I(a).sink(staticcall I(a).source())
     """
-    module = compiler.CompilerData(code).annotated_vyper_module
+    if not experimental_codegen and erroring_type is not None:
+        with pytest.raises(StructureException) as e:
+            compiler.compile_code(code)
+        assert e.value.message == _wildcard_inf_message(erroring_type)
+        assert e.value.hint == WILDCARD_INF_HINT
+        return
+
+    data = compiler.CompilerData(code, settings=compiler_settings)
+    module = data.annotated_vyper_module
     (call,) = [n for n in module.get_descendants(vy_ast.Call) if n.func.get("attr") == "sink"]
     (arg_node,) = call.args
     assert arg_node._metadata["type"] == call_return_type
     assert _call_return_types(arg_node) == {"source": call_return_type}
 
-    for experimental_codegen in codegens:
-        compiler.compile_code(code, settings=Settings(experimental_codegen=experimental_codegen))
+    assert data.bytecode
 
 
 @pytest.mark.parametrize(
-    "return_type,param_type,call_return_type,codegens",
+    "return_type,param_type,call_return_type,legacy_wildcard",
     [
-        # unbounded sequence types only compile with --experimental-codegen
-        ("DynArray[Bytes[...], ...]", "DynArray[Bytes[10], ...]", DArrayT(BytesT(10), INF), [True]),
         (
-            "DynArray[Bytes[...], 3]",
+            "DynArray[Bytes[...], ...]",
             "DynArray[Bytes[10], ...]",
-            DArrayT(BytesT(10), 3),
-            [False, True],
+            DArrayT(BytesT(10), INF),
+            "DynArray[Bytes[10], ...]",
         ),
-        (
-            "DynArray[Bytes[...], 3]",
-            "DynArray[Bytes[10], 3]",
-            DArrayT(BytesT(10), 3),
-            [False, True],
-        ),
+        ("DynArray[Bytes[...], 3]", "DynArray[Bytes[10], ...]", DArrayT(BytesT(10), 3), None),
+        ("DynArray[Bytes[...], 3]", "DynArray[Bytes[10], 3]", DArrayT(BytesT(10), 3), None),
     ],
 )
 @pytest.mark.parametrize("default", ["[]", "narrower", "staticcall I(a).source()"])
 def test_wildcard_call_default_return_value_types(
-    return_type, param_type, call_return_type, codegens, default
+    return_type,
+    param_type,
+    call_return_type,
+    legacy_wildcard,
+    default,
+    experimental_codegen,
+    compiler_settings,
 ):
     # the default replaces the returned value when the call returns no data,
     # so it is typed as the call return, with the lengths the parameter fixed
@@ -1749,7 +1815,15 @@ interface I:
 def f(a: address, narrower: DynArray[Bytes[5], 2]):
     extcall I(a).sink(staticcall I(a).source(default_return_value={default}))
     """
-    module = compiler.CompilerData(code).annotated_vyper_module
+    if not experimental_codegen and legacy_wildcard is not None:
+        with pytest.raises(StructureException) as e:
+            compiler.compile_code(code)
+        assert e.value.message == _wildcard_inf_message(legacy_wildcard)
+        assert e.value.hint == WILDCARD_INF_HINT
+        return
+
+    data = compiler.CompilerData(code, settings=compiler_settings)
+    module = data.annotated_vyper_module
     (keyword,) = module.get_descendants(vy_ast.keyword)
     assert keyword.value._metadata["type"] == call_return_type
     # a call used as the default is bounded like the call it replaces
@@ -1757,8 +1831,7 @@ def f(a: address, narrower: DynArray[Bytes[5], 2]):
         if call.func.get("attr") == "source":
             assert call._metadata["call_return_type"] == call_return_type
 
-    for experimental_codegen in codegens:
-        compiler.compile_code(code, settings=Settings(experimental_codegen=experimental_codegen))
+    assert data.bytecode
 
 
 @pytest.mark.parametrize("param_type", ["DynArray[Bytes[10], ...]", "DynArray[Bytes[10], 3]"])
@@ -1874,10 +1947,14 @@ def f(a: address) -> Bytes[512]:
 """
     with pytest.raises(StructureException) as exc:
         compiler.compile_code(interface + unbounded, settings=settings)
-    assert exc.value.message == (
-        "Unsupported unbounded sequence nesting in abi_encode argument type: "
-        "((Bytes[INF], bool), bool)"
-    )
+    if venom:
+        message = (
+            "Unsupported unbounded sequence nesting in abi_encode argument type: "
+            "((Bytes[INF], bool), bool)"
+        )
+    else:
+        message = _wildcard_inf_message("Bytes[...]")
+    assert exc.value.message == message
 
 
 @pytest.mark.parametrize(
@@ -1978,6 +2055,34 @@ def test_wildcard_tuple_return_rejected_as_argument(code, message):
     with pytest.raises(StructureException) as e:
         compiler.compile_code(code, settings=Settings(experimental_codegen=True))
     assert e.value.message == message
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # builtin varargs have no declared type to bound the call return
+        "print(extcall I(a).source())",
+        "x: address = raw_create(code, extcall I(a).source())",
+        "x: address = create_from_blueprint(target, extcall I(a).source())",
+    ],
+)
+def test_legacy_wildcard_builtin_argument_rejected(body, experimental_codegen):
+    code = f"""
+interface I:
+    def source() -> Bytes[...]: nonpayable
+
+@external
+def f(a: address, target: address, code: Bytes[100]):
+    {body}
+    """
+    if not experimental_codegen:
+        with pytest.raises(StructureException) as e:
+            compiler.compile_code(code)
+        assert e.value.message == _wildcard_inf_message("Bytes[...]")
+        assert e.value.hint == WILDCARD_INF_HINT
+        return
+
+    compiler.compile_code(code)
 
 
 def test_wildcard_call_return_in_list_literal_argument():

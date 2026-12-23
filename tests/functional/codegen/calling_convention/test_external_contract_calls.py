@@ -2763,7 +2763,7 @@ def forward(addr: address):
     ],
 )
 def test_subscripted_list_literal_wildcard_call_element(
-    get_contract, tx_failed, base, call_index, returned
+    get_contract, experimental_codegen, base, call_index, returned
 ):
     # the subscript does not pass the parameter's bound on to the list, so the
     # other element fixes the bound of the call return, whichever comes first
@@ -2789,6 +2789,14 @@ interface Target:
 def forward(addr: address, i: uint256):
     extcall Target(addr).sink({base}[i])
     """
+
+    if not experimental_codegen:
+        with pytest.raises(StructureException) as e:
+            compile_code(caller_code)
+        assert e.value.message == (
+            "Expression has type Bytes[...], but nothing allows inferring a concrete length."
+        )
+        return
 
     target = get_contract(target_code)
     caller = get_contract(caller_code)

@@ -76,7 +76,6 @@ from vyper.semantics.types.function import (
 from vyper.semantics.types.infinity import (
     INF,
     WILDCARD,
-    Inf,
     LengthUpperBound,
     is_runtime_sizable_return_type,
     is_runtime_sizable_type,
@@ -977,18 +976,18 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
         `pos` is only used for location information in error messages (if present)
         """
 
-        def interpolate_length(min_l: LengthUpperBound, max_l: LengthUpperBound) -> int | Inf:
+        def interpolate_length(
+            min_l: LengthUpperBound, max_l: LengthUpperBound
+        ) -> LengthUpperBound:
+
             if min_l != WILDCARD:
                 return min_l
-            elif max_l != WILDCARD:
-                return max_l
-            else:
-                return INF
+            return max_l
 
         assert min_t.is_subtype_of(max_t)
 
         if isinstance(min_t, BottomT):
-            return max_t.resolve_wildcard()
+            return max_t.resolve_wildcard(pos)
 
         if isinstance(min_t, DArrayT):
             assert isinstance(max_t, DArrayT)
@@ -996,7 +995,7 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
 
             new_l = interpolate_length(min_t.length, max_t.length)
             DArrayT._validate_element_has_inline_size(new_vt, node=pos)
-            return DArrayT(new_vt, new_l)
+            return DArrayT(new_vt, new_l).resolve_wildcard(pos)
 
         if isinstance(min_t, SArrayT):
             assert isinstance(max_t, SArrayT)
@@ -1007,12 +1006,12 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
         if isinstance(min_t, BytesT):
             assert isinstance(max_t, BytesT)
 
-            return BytesT(interpolate_length(min_t.length, max_t.length))
+            return BytesT(interpolate_length(min_t.length, max_t.length)).resolve_wildcard(pos)
 
         if isinstance(min_t, StringT):
             assert isinstance(max_t, StringT)
 
-            return StringT(interpolate_length(min_t.length, max_t.length))
+            return StringT(interpolate_length(min_t.length, max_t.length)).resolve_wildcard(pos)
 
         if isinstance(min_t, TupleT):
             assert isinstance(max_t, TupleT)

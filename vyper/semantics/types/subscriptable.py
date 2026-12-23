@@ -12,7 +12,7 @@ from vyper.exceptions import (
 )
 from vyper.semantics.analysis.levenshtein_utils import get_levenshtein_error_suggestions
 from vyper.semantics.data_locations import DataLocation
-from vyper.semantics.types.base import BottomT, VyperType
+from vyper.semantics.types.base import BottomT, VyperType, validate_wildcard_resolution
 from vyper.semantics.types.infinity import (
     INF,
     WILDCARD,
@@ -225,8 +225,8 @@ class SArrayT(_SequenceT):
     def has_wildcard(self):
         return self.value_type.has_wildcard
 
-    def resolve_wildcard(self):
-        resolved_value = self.value_type.resolve_wildcard()
+    def resolve_wildcard(self, node):
+        resolved_value = self.value_type.resolve_wildcard(node)
         if resolved_value is not self.value_type:
             return SArrayT(resolved_value, self.length)
         return self
@@ -401,8 +401,10 @@ class DArrayT(_SequenceT):
                 f"(limit is {limit} (2**64) bytes)"
             )
 
-    def resolve_wildcard(self):
-        resolved_value = self.value_type.resolve_wildcard()
+    def resolve_wildcard(self, node):
+        resolved_value = self.value_type.resolve_wildcard(node)
+        if self.length is WILDCARD:
+            validate_wildcard_resolution(self, node)
         resolved_length = INF if self.length is WILDCARD else self.length
         self._validate_element_has_inline_size(resolved_value)
         if resolved_value is not self.value_type or resolved_length is not self.length:
@@ -532,8 +534,8 @@ class TupleT(VyperType):
     def has_wildcard(self):
         return any(m.has_wildcard for m in self.member_types)
 
-    def resolve_wildcard(self):
-        resolved = tuple(m.resolve_wildcard() for m in self.member_types)
+    def resolve_wildcard(self, node):
+        resolved = tuple(m.resolve_wildcard(node) for m in self.member_types)
         if resolved != self.member_types:
             return TupleT(resolved)
         return self
