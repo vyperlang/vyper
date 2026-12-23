@@ -11,6 +11,7 @@ from vyper.codegen_legacy.core import (
     clamp,
     clamp_basetype,
     clamp_le,
+    ensure_in_memory,
     get_bytearray_length,
     int_clamp,
     is_bytes_m_type,
@@ -492,6 +493,12 @@ def convert(expr, context):
     original_arg = arg
 
     out_typ = expr.args[1]._metadata["type"].typedef
+
+    needs_ptr = isinstance(arg.typ, _BytestringT) and not isinstance(out_typ, _BytestringT)
+    if needs_ptr and arg.location is None:
+        # e.g. `empty(Bytes[32])` has no location, but the conversions to
+        # a word type read the bytestring's length and data through a pointer
+        arg = ensure_in_memory(arg, context)
 
     if arg.typ._is_prim_word:
         arg = unwrap_location(arg)
