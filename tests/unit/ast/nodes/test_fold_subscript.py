@@ -7,6 +7,19 @@ from vyper.compiler import compile_code
 from vyper.exceptions import ArrayIndexException
 
 
+def test_folding_constant_preserves_element_parent():
+    source = """
+C: constant(DynArray[DynArray[uint256, 2], 2]) = [[1]]
+D: constant(DynArray[uint256, 2]) = C[0]
+    """
+    decl, use = parse_and_fold(source).body
+    outer = decl.value.get_folded_value()
+    inner = outer.elements[0]
+    assert inner.parent is outer
+    assert inner.elements[0].parent is inner
+    assert use.value.get_folded_value().get_original_node() is use.value
+
+
 @pytest.mark.fuzzing
 @settings(max_examples=50)
 @given(

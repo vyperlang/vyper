@@ -423,17 +423,21 @@ class VyperNode:
             return self.get_folded_value()
         return self
 
-    def _set_folded_value(self, node: "VyperNode") -> None:
+    def _set_folded_value(self, node: "ExprNode") -> None:
         # sanity check this is only called once
         assert "folded_value" not in self._metadata
 
-        # set the "original node" so that exceptions can point to the original
-        # node and not the folded node
-        cls = node.__class__
-        # make a fresh copy so that the node metadata is fresh.
-        node = cls(**{i: getattr(node, i) for i in node.get_fields() if hasattr(node, i)})
-        node._original_node = self
+        # Folding produces a fresh node unless it returns the expression
+        # itself or reuses another expression's folded value. In those cases
+        # copy only the root. Reconstructing it would reparent its elements.
+        if node is self or node._original_node is not None:
+            node = copy.copy(node)
+            node.set_parent(None)
+            node._cache_descendants = None
+            node._expr_info = None
 
+        node._metadata = NodeMetadata()
+        node._original_node = self
         self._metadata["folded_value"] = node
 
     def get_original_node(self) -> "VyperNode":

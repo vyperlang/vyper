@@ -57,7 +57,6 @@ from vyper.semantics.types import (
     SArrayT,
     StringT,
     StructT,
-    TupleT,
     is_type_t,
 )
 from vyper.semantics.types.bytestrings import _BytestringT
@@ -195,7 +194,8 @@ class Expr:
             return ret
 
         if varinfo.is_constant:
-            return Expr.parse_value_expr(varinfo.decl_node.value, self.context)
+            # Keep the location of non-word constants, e.g. a list in a getter.
+            return Expr(varinfo.decl_node.value, self.context).ir_node
 
         if varinfo.is_immutable:
             mutable = self.context.is_ctor_context
@@ -322,7 +322,7 @@ class Expr:
         # self.x: global attribute
         if (varinfo := self.expr._expr_info.var_info) is not None:
             if varinfo.is_constant:
-                return Expr.parse_value_expr(varinfo.decl_node.value, self.context)
+                return Expr(varinfo.decl_node.value, self.context).ir_node
 
             location = data_location_to_address_space(
                 varinfo.location, self.context.is_ctor_context
@@ -791,9 +791,8 @@ class Expr:
 
     def parse_Tuple(self):
         tuple_elements = [Expr(x, self.context).ir_node for x in self.expr.elements]
-        typ = TupleT([x.typ for x in tuple_elements])
-        multi_ir = IRnode.from_list(["multi"] + tuple_elements, typ=typ)
-        return multi_ir
+        # A folded tuple can have wider bounds than its individual elements.
+        return IRnode.from_list(["multi"] + tuple_elements, typ=self.expr._metadata["type"])
 
     def parse_IfExp(self):
         test = Expr.parse_value_expr(self.expr.test, self.context)
