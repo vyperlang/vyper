@@ -1443,7 +1443,7 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
                     assert isinstance(possible_type, (SArrayT, DArrayT, HashMapT))
                     value_type = possible_type.value_type
 
-                if typ.compare_type(value_type):
+                if value_type.is_subtype_of(typ):
                     base_type: VyperType = possible_type
                     break
             else:

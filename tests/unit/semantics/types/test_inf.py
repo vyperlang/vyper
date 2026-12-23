@@ -50,30 +50,21 @@ def test_dynarray_inf_repr():
 
 
 def test_valid_subtyping():
-    # INF >= n (unbounded accepts bounded)
-    assert BytesT(INF).compare_type(BytesT(10))
-    assert StringT(INF).compare_type(StringT(10))
-    # INF >= INF
-    assert BytesT(INF).compare_type(BytesT(INF))
-    assert StringT(INF).compare_type(StringT(INF))
-
-
-def test_dynarray_valid_subtyping():
-    # INF >= n (unbounded accepts bounded)
-    assert DArrayT(UINT256_T, INF).compare_type(DArrayT(UINT256_T, 10))
-    # INF >= INF
-    assert DArrayT(UINT256_T, INF).compare_type(DArrayT(UINT256_T, INF))
+    # n <= INF (unbounded accepts bounded)
+    assert BytesT(10).is_subtype_of(BytesT(INF))
+    assert StringT(10).is_subtype_of(StringT(INF))
+    assert DArrayT(UINT256_T, 10).is_subtype_of(DArrayT(UINT256_T, INF))
+    # INF <= INF
+    assert BytesT(INF).is_subtype_of(BytesT(INF))
+    assert StringT(INF).is_subtype_of(StringT(INF))
+    assert DArrayT(UINT256_T, INF).is_subtype_of(DArrayT(UINT256_T, INF))
 
 
 def test_invalid_subtyping():
-    # n < INF (bounded doesn't accept unbounded)
-    assert not BytesT(10).compare_type(BytesT(INF))
-    assert not StringT(10).compare_type(StringT(INF))
-
-
-def test_dynarray_invalid_subtyping():
-    # n < INF (bounded doesn't accept unbounded)
-    assert not DArrayT(UINT256_T, 10).compare_type(DArrayT(UINT256_T, INF))
+    # INF > n (bounded doesn't accept unbounded)
+    assert not BytesT(INF).is_subtype_of(BytesT(10))
+    assert not StringT(INF).is_subtype_of(StringT(10))
+    assert not DArrayT(UINT256_T, INF).is_subtype_of(DArrayT(UINT256_T, 10))
 
 
 def test_from_annotation_inf(build_node):
@@ -227,21 +218,19 @@ def f(a: address):
 
 def test_wildcard_subtyping():
     # Wildcard matches anything bidirectionally
-    assert BytesT(WILDCARD).compare_type(BytesT(10))
-    assert BytesT(10).compare_type(BytesT(WILDCARD))
-    assert BytesT(WILDCARD).compare_type(BytesT(INF))
-    assert BytesT(INF).compare_type(BytesT(WILDCARD))
-    assert BytesT(WILDCARD).compare_type(BytesT(WILDCARD))
+    assert BytesT(WILDCARD).is_subtype_of(BytesT(10))
+    assert BytesT(10).is_subtype_of(BytesT(WILDCARD))
+    assert BytesT(WILDCARD).is_subtype_of(BytesT(INF))
+    assert BytesT(INF).is_subtype_of(BytesT(WILDCARD))
+    assert BytesT(WILDCARD).is_subtype_of(BytesT(WILDCARD))
 
-    assert StringT(WILDCARD).compare_type(StringT(10))
-    assert StringT(10).compare_type(StringT(WILDCARD))
+    assert StringT(WILDCARD).is_subtype_of(StringT(10))
+    assert StringT(10).is_subtype_of(StringT(WILDCARD))
 
-
-def test_dynarray_wildcard_subtyping():
-    assert DArrayT(UINT256_T, WILDCARD).compare_type(DArrayT(UINT256_T, 10))
-    assert DArrayT(UINT256_T, 10).compare_type(DArrayT(UINT256_T, WILDCARD))
-    assert DArrayT(UINT256_T, WILDCARD).compare_type(DArrayT(UINT256_T, INF))
-    assert DArrayT(UINT256_T, INF).compare_type(DArrayT(UINT256_T, WILDCARD))
+    assert DArrayT(UINT256_T, WILDCARD).is_subtype_of(DArrayT(UINT256_T, 10))
+    assert DArrayT(UINT256_T, 10).is_subtype_of(DArrayT(UINT256_T, WILDCARD))
+    assert DArrayT(UINT256_T, WILDCARD).is_subtype_of(DArrayT(UINT256_T, INF))
+    assert DArrayT(UINT256_T, INF).is_subtype_of(DArrayT(UINT256_T, WILDCARD))
 
 
 def test_wildcard_not_equal_to_inf():

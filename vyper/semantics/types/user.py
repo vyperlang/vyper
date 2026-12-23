@@ -17,7 +17,7 @@ from vyper.exceptions import (
 )
 from vyper.semantics.analysis.utils import validate_expected_type, validate_kwargs
 from vyper.semantics.data_locations import DataLocation
-from vyper.semantics.types.base import BottomT, VyperType
+from vyper.semantics.types.base import VyperType, _GenericTypeAcceptor
 from vyper.semantics.types.infinity import is_runtime_sizable_type
 from vyper.semantics.types.subscriptable import HashMapT
 from vyper.semantics.types.utils import member_slot_size, type_from_abi, type_from_annotation
@@ -37,14 +37,16 @@ class _UserType(VyperType):
     def __eq__(self, other):
         return self is other
 
-    def compare_type(self, other):
+    def is_subtype_of(self, other):
         # object exact comparison is a bit tricky here since we have
         # to be careful to construct any given user type exactly
         # only one time. however, the alternative requires reasoning
         # about both the name and source (module or json abi) of
         # the type.
-        if isinstance(other, BottomT):
+
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
+
         return self is other
 
     def __hash__(self):

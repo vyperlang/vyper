@@ -743,7 +743,7 @@ class MethodID(FoldedFunctionT):
         return_type = self.infer_kwarg_types(node)["output_type"].typedef
         value = method_id(value.value)
 
-        if return_type.compare_type(BYTES4_T):
+        if return_type.is_equivalent_to(BYTES4_T):
             return vy_ast.Hex.from_node(node, value="0x" + value.hex())
         else:
             return vy_ast.Bytes.from_node(node, value=value)

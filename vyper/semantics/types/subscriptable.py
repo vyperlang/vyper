@@ -12,13 +12,14 @@ from vyper.exceptions import (
 )
 from vyper.semantics.analysis.levenshtein_utils import get_levenshtein_error_suggestions
 from vyper.semantics.data_locations import DataLocation
-from vyper.semantics.types.base import BottomT, VyperType
+from vyper.semantics.types.base import VyperType, _GenericTypeAcceptor
 from vyper.semantics.types.infinity import (
     INF,
     WILDCARD,
     LengthUpperBound,
     is_bounded_length,
     is_runtime_sizable_type,
+    is_smaller,
     length_to_json,
     type_contains_unbounded_sequence,
 )
@@ -75,11 +76,13 @@ class HashMapT(_SubscriptableT):
         return f"HashMap[{self.key_type}, {self.value_type}]"
 
     # TODO not sure this is used?
-    def compare_type(self, other):
-        if isinstance(other, BottomT):
+    def is_subtype_of(self, other):
+
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
+
         return (
-            super().compare_type(other)
+            isinstance(other, type(self))
             and self.key_type == other.key_type
             and self.value_type == other.value_type
         )
@@ -236,15 +239,14 @@ class SArrayT(_SequenceT):
         value_type = self.value_type.merge_wildcards(other.value_type, keep_wildcards)
         return SArrayT(value_type, self.length)
 
-    def compare_type(self, other):
-        if isinstance(other, BottomT):
+    def is_subtype_of(self, other):
+
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
 
         if not isinstance(self, type(other)):
             return False
-        if self.length != other.length:
-            return False
-        return self.value_type.compare_type(other.value_type)
+        return self.length == other.length and self.value_type.is_subtype_of(other.value_type)
 
     @classmethod
     def from_annotation(cls, node: vy_ast.Subscript) -> "SArrayT":
@@ -423,32 +425,17 @@ class DArrayT(_SequenceT):
             return DArrayT(value_type, other.length)
         return DArrayT(value_type, self.length)
 
-    def _compare_length(self, other):
+    def is_subtype_of(self, other):
 
-        # Wildcard matches any length (bidirectional)
-        if self.length is WILDCARD or other.length is WILDCARD:
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
 
-        if self.length is INF:
-            # INF >= INF
-            # INF >= n
-            return True
-
-        if other.length is INF:
-            # n < INF
-            return False
-
-        return self.length >= other.length
-
-    def compare_type(self, other):
-        if isinstance(other, BottomT):
-            return True
-        # TODO allow static array to be assigned to dyn array?
-        # if not isinstance(other, (DArrayT, SArrayT)):
         if not isinstance(self, type(other)):
             return False
 
-        return self._compare_length(other) and self.value_type.compare_type(other.value_type)
+        return is_smaller(self.length, other.length) and self.value_type.is_subtype_of(
+            other.value_type
+        )
 
     @classmethod
     def from_annotation(cls, node: vy_ast.Subscript) -> "DArrayT":
@@ -575,11 +562,16 @@ class TupleT(VyperType):
         node = node.reduced()
         return self.member_types[node.value]
 
-    def compare_type(self, other):
-        if isinstance(other, BottomT):
+    def is_subtype_of(self, other):
+
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
-        if not isinstance(self, type(other)):
-            return False
-        if self.length != other.length:
-            return False
-        return all(a.compare_type(b) for (a, b) in zip(self.member_types, other.member_types))
+
+        return (
+            isinstance(self, type(other))
+            and self.length == other.length
+            and all(
+                a.is_subtype_of(b)
+                for (a, b) in zip(self.member_types, other.member_types, strict=True)
+            )
+        )

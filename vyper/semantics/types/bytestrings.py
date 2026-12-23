@@ -7,8 +7,14 @@ from vyper.exceptions import (
     UnexpectedNodeType,
     UnexpectedValue,
 )
-from vyper.semantics.types.base import BottomT, VyperType
-from vyper.semantics.types.infinity import INF, WILDCARD, LengthUpperBound, length_to_json
+from vyper.semantics.types.base import VyperType, _GenericTypeAcceptor
+from vyper.semantics.types.infinity import (
+    INF,
+    WILDCARD,
+    LengthUpperBound,
+    is_smaller,
+    length_to_json,
+)
 from vyper.semantics.types.utils import get_index_value
 from vyper.utils import ceil32
 
@@ -84,27 +90,15 @@ class _BytestringT(VyperType):
             return type(self)(INF)
         return self
 
-    def compare_type(self, other):
-        if isinstance(other, BottomT):
+    def is_subtype_of(self, other):
+
+        if isinstance(other, _GenericTypeAcceptor) and isinstance(self, other.type_):
             return True
 
-        if not super().compare_type(other):
+        if not isinstance(other, type(self)):
             return False
 
-        # Wildcard matches any length (bidirectional)
-        if self.length is WILDCARD or other.length is WILDCARD:
-            return True
-
-        if self.length is INF:
-            # INF >= INF
-            # INF >= n
-            return True
-
-        if other.length is INF:
-            # n < INF
-            return False
-
-        return self._length >= other._length
+        return is_smaller(self.length, other.length)
 
     def _merge_wildcards(self, other, keep_wildcards):
         assert isinstance(other, type(self))

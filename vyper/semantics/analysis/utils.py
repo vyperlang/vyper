@@ -739,7 +739,7 @@ def get_common_types(*nodes: vy_ast.VyperNode, filter_fn: Callable = None) -> Li
     Returns
     -------
     list
-        List of zero or more `BaseType` objects.
+        List of zero or more `VyperType` objects.
     """
 
     common_types = type_supremum(*(get_possible_types_from_node(node) for node in nodes))
@@ -750,7 +750,7 @@ def get_common_types(*nodes: vy_ast.VyperNode, filter_fn: Callable = None) -> Li
     return common_types
 
 
-def validate_expected_type(node, expected_type):
+def validate_expected_type(node, expected_type: tuple[VyperType, ...] | VyperType):
     """
     Validate that the given node matches the expected type(s)
 
@@ -760,7 +760,7 @@ def validate_expected_type(node, expected_type):
     ---------
     node : VyperNode
         Vyper ast node.
-    expected_type : Tuple | BaseType
+    expected_type : Tuple | VyperType
         A type object, or tuple of type objects
 
     Returns
@@ -802,7 +802,7 @@ def validate_expected_type(node, expected_type):
     if len(expected_type) > 1:
         expected_str = f"one of {', '.join(str(i) for i in expected_type)}"
     else:
-        expected_str = expected_type[0]
+        expected_str = str(expected_type[0])
 
     if len(given_types) == 1 and getattr(given_types[0], "_is_callable", False):
         raise StructureException(
@@ -812,7 +812,7 @@ def validate_expected_type(node, expected_type):
     if not isinstance(node, (vy_ast.List, vy_ast.Tuple)) and node.get_descendants(
         vy_ast.Name, include_self=True
     ):
-        given: VyperType = given_types[0]
+        given = given_types[0]
         hint = None
         failed_bytes_subtyping = isinstance(given, BytesT) and any(
             isinstance(expected, BytesT) for expected in expected_type
