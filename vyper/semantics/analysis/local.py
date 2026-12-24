@@ -1334,7 +1334,7 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
                     dst_typ = func_type.underlying_type
                     assert isinstance(dst_typ, DArrayT)  # mypy hint
                     possible_types: list[VyperType] = []
-                    for t in get_possible_types_from_node(arg):
+                    for t in get_possible_types_from_node(arg, keep_wildcards=True):
                         if isinstance(t, DArrayT) and t.length is WILDCARD:
                             continue
                         if not t.is_subtype_of(arg_type):

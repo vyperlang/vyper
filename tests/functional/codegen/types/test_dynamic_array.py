@@ -2090,7 +2090,15 @@ def foo() -> DynArray[uint256, 5]:
     assert "x.bar()" in exc_info.value.message
 
 
-def test_extend_wildcard_return_runtime(make_input_bundle, get_contract, tx_failed):
+@pytest.mark.parametrize(
+    "src, cond",
+    [
+        ("staticcall y.bar()", True),
+        ("staticcall y.bar() if cond else []", True),
+        ("[] if cond else staticcall y.bar()", False),
+    ],
+)
+def test_extend_wildcard_return_runtime(make_input_bundle, get_contract, tx_failed, src, cond):
     # the wildcard interface return is decoded against the dst capacity
     # (the only concrete length at the call site); a callee returning
     # more than the dst capacity must revert, not overflow the buffer
@@ -2114,16 +2122,16 @@ def bar() -> DynArray[uint256, 10]:
     return [1, 2, 3, 4, 5, 6, 7, 8, 9]
 """
 
-    caller_code = """
+    caller_code = f"""
 import foo as Foo
 
 my_array: DynArray[uint256, 5]
 
 @external
-def extend_from(x: address) -> DynArray[uint256, 5]:
+def extend_from(x: address, cond: bool) -> DynArray[uint256, 5]:
     y: Foo = Foo(x)
     self.my_array = [1]
-    self.my_array.extend(staticcall y.bar())
+    self.my_array.extend({src})
     return self.my_array
 """
 
@@ -2132,9 +2140,9 @@ def extend_from(x: address) -> DynArray[uint256, 5]:
     long_c = get_contract(long_impl, input_bundle=input_bundle)
     c = get_contract(caller_code, input_bundle=input_bundle)
 
-    assert c.extend_from(short_c.address) == [1, 1, 2, 3]
+    assert c.extend_from(short_c.address, cond) == [1, 1, 2, 3]
     with tx_failed():
-        c.extend_from(long_c.address)
+        c.extend_from(long_c.address, cond)
 
 
 def test_extend_wildcard_element_return_runtime(make_input_bundle, get_contract, tx_failed):

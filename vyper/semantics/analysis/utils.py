@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import itertools
-from typing import TYPE_CHECKING, Any, Callable, Iterable, List
+from typing import TYPE_CHECKING, Any, Callable, Iterable, List, Optional
 
 from vyper import ast as vy_ast
 from vyper.exceptions import (
@@ -27,14 +27,14 @@ from vyper.semantics.data_locations import DataLocation
 from vyper.semantics.namespace import get_namespace
 from vyper.semantics.types.base import TYPE_T, BottomT, VyperType
 from vyper.semantics.types.bytestrings import BytesT, StringT
+from vyper.semantics.types.infinity import inf_max
+from vyper.semantics.types.primitives import AddressT, BoolT, BytesM_T, IntegerT, SelfT
+from vyper.semantics.types.subscriptable import DArrayT, SArrayT, TupleT
+from vyper.utils import OrderedSet, int_to_fourbytes, is_checksum_encoded, no_nones, postcondition
+from vyper.warnings import Deprecation, vyper_warn
 
 if TYPE_CHECKING:
     from vyper.semantics.types.module import ModuleT
-
-from vyper.semantics.types.primitives import AddressT, BoolT, BytesM_T, IntegerT
-from vyper.semantics.types.subscriptable import DArrayT, SArrayT, TupleT
-from vyper.utils import OrderedSet, int_to_fourbytes, is_checksum_encoded
-from vyper.warnings import Deprecation, vyper_warn
 
 
 def _primitive_types():
@@ -191,7 +191,7 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
         if isinstance(node.op, (vy_ast.In, vy_ast.NotIn)):
             # x in y
             if any(isinstance(t, FlagT) for t in left):
-                types_list = type_supremum(left, right)
+                types_list = multitype_supremum(left, right)
                 _validate_op(node, types_list, "validate_comparator")
                 return [BoolT()]
 
@@ -203,13 +203,13 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
                 raise InvalidOperation(
                     "Right operand must be Array for membership comparison", node.right
                 )
-            types_list = type_supremum(left, [t.value_type for t in right])
+            types_list = multitype_supremum(left, [t.value_type for t in right])
             if not types_list:
                 raise TypeMismatch(
                     "Cannot perform membership comparison between dislike types", node
                 )
         else:
-            types_list = type_supremum(left, right)
+            types_list = multitype_supremum(left, right)
             _validate_op(node, types_list, "validate_comparator")
         return [BoolT()]
 
@@ -273,10 +273,11 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
     def visit_IfExp(self, node):
         validate_expected_type(node.test, BoolT())
 
-        types_list = self._common_operand_types((node.body, node.orelse))
+        then_t = self.visit(node.body)
+        else_t = self.visit(node.orelse)
+
+        types_list = multitype_supremum(then_t, else_t, keep_wildcards=self.keep_wildcards)
         if not types_list:
-            then_t = self.visit(node.body)
-            else_t = self.visit(node.orelse)
             raise TypeMismatch(f"Dislike types: {then_t[0]} and {else_t[0]}", node)
 
         return types_list
@@ -288,7 +289,7 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
             # can't have an empty SArrayT
             return [DArrayT(BottomT(), 0)]
 
-        types_list = self._common_operand_types(node.elements)
+        types_list = get_common_types(*node.elements, keep_wildcards=self.keep_wildcards)
 
         if len(types_list) > 0:
             count = len(node.elements)
@@ -297,25 +298,6 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
             ret.extend([DArrayT(t, count) for t in types_list])
             return ret
         raise InvalidLiteral("Array contains multiple, incompatible types", node)
-
-    def _common_operand_types(self, operands):
-        branches = [self.visit(node) for node in operands]
-        common = type_supremum(*branches, keep_wildcards=self.keep_wildcards)
-        if common or self.keep_wildcards:
-            return common
-
-        # A nested aggregate may already have fixed a wildcard using only
-        # its own siblings. Recover those candidates while keeping the
-        # concrete bounds that the nested expression must still satisfy.
-        alternatives = []
-        for node in operands:
-            if isinstance(node, (vy_ast.IfExp, vy_ast.List, vy_ast.Tuple)):
-                types = get_possible_types_from_node(node, keep_wildcards=True)
-                if any(t.has_wildcard for t in types):
-                    alternatives.append(types)
-        if alternatives:
-            return type_supremum(*branches, *alternatives)
-        return common
 
     def visit_Name(self, node):
         # variable name, e.g. `foo`
@@ -381,19 +363,10 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
         return [t.get_subscripted_type(node.slice)]
 
     def visit_Tuple(self, node):
-        types_list = [self._exact_type(i) for i in node.elements]
+        types_list = [
+            get_exact_type_from_node(i, keep_wildcards=self.keep_wildcards) for i in node.elements
+        ]
         return [TupleT(types_list)]
-
-    def _exact_type(self, node):
-        # like `get_exact_type_from_node`, but a member which is not typed
-        # yet keeps its wildcards if this synthesizer does
-        if not self.keep_wildcards or "type" in node._metadata:
-            return get_exact_type_from_node(node)
-
-        types_list = self.visit(node)
-        if len(types_list) > 1:
-            raise StructureException("Ambiguous type", node)
-        return types_list[0]
 
     def visit_UnaryOp(self, node):
         # unary operation: `-foo`
@@ -481,7 +454,9 @@ def get_possible_types_from_node(
     return _TypeSynthesizer(keep_wildcards).visit(node, allow_type_exprs=allow_type_exprs)
 
 
-def get_exact_type_from_node(node: vy_ast.VyperNode, allow_type_exprs: bool = False) -> VyperType:
+def get_exact_type_from_node(
+    node: vy_ast.VyperNode, allow_type_exprs: bool = False, keep_wildcards: bool = False
+) -> VyperType:
     """
     Return *the* type of a given node.
 
@@ -506,7 +481,9 @@ def get_exact_type_from_node(node: vy_ast.VyperNode, allow_type_exprs: bool = Fa
             _raise_if_type(typ, node)
         return typ
 
-    types_list = get_possible_types_from_node(node, allow_type_exprs=allow_type_exprs)
+    types_list = get_possible_types_from_node(
+        node, allow_type_exprs=allow_type_exprs, keep_wildcards=keep_wildcards
+    )
 
     if len(types_list) > 1:
         raise StructureException("Ambiguous type", node)
@@ -600,131 +577,132 @@ def get_expr_info(node: vy_ast.ExprNode, allow_type_exprs: bool = False) -> Expr
     return node._expr_info
 
 
-def _finite_lengths(
-    typ: VyperType, path: tuple[int, ...] = ()
-) -> Iterable[tuple[tuple[int, ...], int]]:
-    """Yield (position, bound) for finite sequence lengths in an operand type."""
-    if isinstance(typ, (SArrayT, DArrayT, BytesT, StringT)) and isinstance(typ.length, int):
-        yield path, typ.length
-    if isinstance(typ, (SArrayT, DArrayT)):
-        yield from _finite_lengths(typ.value_type, (*path, -1))  # array element
-    elif isinstance(typ, TupleT):
-        for i, member in enumerate(typ.member_types):
-            yield from _finite_lengths(member, (*path, i))
-
-
-def _required_lengths(
-    operands: dict[object, VyperType], branches: set[frozenset[object]]
-) -> dict[tuple[int, ...], int]:
-    lengths = {k: dict(_finite_lengths(t)) for k, t in operands.items()}
-    if not any(lengths.values()):
-        return {}
-    required: dict[tuple[int, ...], int] = {}
-    for branch in branches:
-        options = (lengths[k] for k in branch)
-        common = next(options)
-        # An operand imposes a minimum only where all its alternatives do.
-        for option in options:
-            common = {path: min(n, option[path]) for path, n in common.items() if path in option}
-        for path, n in common.items():
-            required[path] = max(required.get(path, 0), n)
-    return required
-
-
-def type_supremum(*multitypes: List[VyperType], keep_wildcards: bool = False) -> List[VyperType]:
+def multitype_supremum(
+    *multitypes: List[VyperType], keep_wildcards: bool = False
+) -> List[VyperType]:
     """
-    Find common supertypes across lists of possible operand types.
+    Multitype extension of type_supremum, in other words:
 
-    When an operand has a wildcard, consider bounds from every operand
-    before choosing between equivalent supertypes. Prefer fixed bounds from
-    the common supertypes. With `keep_wildcards`, keep wildcard positions
-    from the matching operands so the expected type can supply their bounds
-    (see `ExprVisitor._annotation_type`).
+    Returns a multitype which contains all types which are the supremum
+    of taking one type from each given multitype.
+
+    `keep_wildcards` decides whether we prefer wildcards or concrete values
+    (since `... <= 4` and `4 <= ...` both `4` and `...` are valid unifications)
     """
+
     assert len(multitypes) >= 1
 
     if len(multitypes) == 1:
         return multitypes[0]
 
-    # The overwhelmingly common binary case needs only a subtype comparison.
-    if len(multitypes) == 2 and not any(t.has_wildcard for branch in multitypes for t in branch):
-        left, right = multitypes
-        common = []
-        for a in left:
-            for b in right:
-                if b.is_subtype_of(a):
-                    common.append(a)
-                elif a.is_subtype_of(b):
-                    common.append(b)
-        return common
+    left, right, *rest = multitypes
 
-    # An operand later in a list can be a supertype of two incomparable
-    # earlier operands. Check the original candidates before merging bounds.
-    # Large literals often repeat a type or a whole list of possible types.
-    operands: dict[object, VyperType] = {}
-    branches = set()
-    for branch in multitypes:
-        if not branch:
-            return []
-        keys: list[object] = []
-        for t in branch:
-            try:
-                operands.setdefault(t, t)
-                keys.append(t)
-            except TypeError:
-                # Some internal types only support identity as a key.
-                operands[id(t)] = t
-                keys.append(id(t))
-        branches.add(frozenset(keys))
+    common: OrderedSet[VyperType] = OrderedSet()
+    for a in left:
+        for b in right:
+            res = type_supremum(a, b, keep_wildcards=keep_wildcards)
 
-    candidates = list(operands.values())
-    if all(len(branch) == 1 for branch in branches):
-        # If a concrete operand is a supertype of all the concrete operands,
-        # it replaces any narrower candidate and survives the rest of the
-        # scan. Verify the survivor below, since a common supertype may not
-        # exist. Wildcard compatibility isn't transitive, so retain each
-        # wildcard candidate for that check.
-        concrete = None
-        for t in candidates:
-            if not t.has_wildcard and (concrete is None or not t.is_subtype_of(concrete)):
-                concrete = t
-        candidates = [t for t in candidates if t is concrete or t.has_wildcard]
+            if res is not None:
+                common.add(res)
 
-    # One or two remaining candidates already take at most two coverage scans.
-    # Otherwise reject candidates whose fixed lengths are too small for some
-    # operand before checking them against every type. Wildcards and INF
-    # impose no constraint in this filter; the subtype checks below decide.
-    if len(candidates) > 2:
-        required = _required_lengths(operands, branches)
-        if required:
-            candidates = [
-                t for t in candidates if all(n >= required.get(p, 0) for p, n in _finite_lengths(t))
-            ]
+    return multitype_supremum(list(common), *rest, keep_wildcards=keep_wildcards)
 
-    groups: dict[frozenset, list[VyperType]] = {}
-    for candidate in candidates:
-        matches = frozenset(k for k, t in operands.items() if t.is_subtype_of(candidate))
-        if all(not branch.isdisjoint(matches) for branch in branches):
-            groups.setdefault(matches, []).append(candidate)
 
-    result = []
-    for matches, supertypes in groups.items():
-        # Each candidate in this group accepts exactly the same alternatives
-        # in every operand. Mixing bounds from different groups could exclude
-        # every alternative of an operand, even if each candidate fits alone.
-        merged = supertypes[0]
-        if keep_wildcards:
-            for key in matches:
-                merged = merged.merge_wildcards(operands[key], keep_wildcards=True)
+@postcondition(lambda r, a, b, *_, **__: r is None or (a.is_subtype_of(r) and b.is_subtype_of(r)))
+def type_supremum(a: VyperType, b: VyperType, keep_wildcards: bool = False) -> Optional[VyperType]:
+    """
+    Returns the smallest type which is a supertype of `a` and `b`, or `None` if none exist
+
+    `keep_wildcards` decides whether we prefer wildcards or concrete values
+    (since `... <= 4` and `4 <= ...` both `4` and `...` are valid unifications)
+    """
+
+    if isinstance(a, BottomT):
+        return b
+
+    if isinstance(b, BottomT):
+        return a
+
+    if isinstance(a, DArrayT):
+        if not isinstance(b, DArrayT):
+            return None
+
+        value_type = type_supremum(a.value_type, b.value_type, keep_wildcards=keep_wildcards)
+        length = inf_max(a.length, b.length, keep_wildcards=keep_wildcards)
+
+        if value_type is None:
+            return None
+
+        return DArrayT(value_type, length)
+
+    if isinstance(a, SArrayT):
+        if not isinstance(b, SArrayT):
+            return None
+
+        value_type = type_supremum(a.value_type, b.value_type, keep_wildcards=keep_wildcards)
+
+        if value_type is None or a.length != b.length:
+            return None
+
+        return SArrayT(value_type, a.length)
+
+    if isinstance(a, TupleT):
+        if not isinstance(b, TupleT):
+            return None
+
+        if len(a.member_types) != len(b.member_types):
+            return None
+
+        member_types = tuple(
+            type_supremum(ma, mb, keep_wildcards=keep_wildcards)
+            for ma, mb in zip(a.member_types, b.member_types, strict=True)
+        )
+
+        if not no_nones(member_types):
+            return None
+
+        return TupleT(member_types)
+
+    if isinstance(a, BytesT):
+        if not isinstance(b, BytesT):
+            return None
+
+        length = inf_max(a.length, b.length, keep_wildcards=keep_wildcards)
+        return BytesT(length)
+
+    if isinstance(a, StringT):
+        if not isinstance(b, StringT):
+            return None
+
+        length = inf_max(a.length, b.length, keep_wildcards=keep_wildcards)
+        return StringT(length)
+
+    if isinstance(a, SelfT):
+        if a.is_subtype_of(b):
+            return b
         else:
-            for t in supertypes[1:]:
-                merged = merged.merge_wildcards(t, keep_wildcards=False)
-        if merged not in result:
-            result.append(merged)
-    return result
+            return None
+
+    if isinstance(b, SelfT):
+        if b.is_subtype_of(a):
+            return a
+        else:
+            return None
+
+    # All remaining types have no non-trivial supertypes (a <: b iff a == b)
+
+    if a == b:
+        return a
+    else:
+        assert not a.is_subtype_of(b)
+        assert not b.is_subtype_of(a)
+
+        return None
 
 
-def get_common_types(*nodes: vy_ast.VyperNode, filter_fn: Callable = None) -> List[VyperType]:
+def get_common_types(
+    *nodes: vy_ast.VyperNode, filter_fn: Callable = None, keep_wildcards: bool = False
+) -> List[VyperType]:
     # this function is a performance hotspot
     """
     Return a list of common possible types between one or more nodes.
@@ -742,7 +720,11 @@ def get_common_types(*nodes: vy_ast.VyperNode, filter_fn: Callable = None) -> Li
         List of zero or more `BaseType` objects.
     """
 
-    common_types = type_supremum(*(get_possible_types_from_node(node) for node in nodes))
+    multitypes = (
+        get_possible_types_from_node(node, keep_wildcards=keep_wildcards) for node in nodes
+    )
+
+    common_types = multitype_supremum(*multitypes, keep_wildcards=keep_wildcards)
 
     if filter_fn is not None:
         common_types = [i for i in common_types if filter_fn(i)]
