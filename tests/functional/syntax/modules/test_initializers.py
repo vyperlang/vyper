@@ -1731,10 +1731,9 @@ def bar() -> uint256:
 
 
 def test_stateful_indirect_override_without_initializes(make_input_bundle, tmp_path):
-    # root -calls-> lib_ext -calls abstract-> abstract_m
+    # root -initializes-> lib_ext -calls abstract-> abstract_m
     # root -imports-> lib_impl -overrides-> abstract_m
-    # calling an abstract method is a state access, so `lib_ext.foo()` uses
-    # `lib_ext` state, which root does not own
+
     abstract_m = """
 counter: uint256
 

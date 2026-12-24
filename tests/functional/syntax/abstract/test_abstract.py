@@ -818,14 +818,28 @@ def some_method() -> uint256:
     assert e.value.hint == expected_hint
 
 
-def test_uninitialized_abstract_module_can_be_imported(make_input_bundle):
-    """Test that an abstract module which is never initialized needs no override"""
-    contract = """
-import foo
+@pytest.mark.parametrize(
+    "imported,expr",
+    [
+        # constant of an abstract module
+        ("foo", "foo.X"),
+        # pure concrete function of an abstract module, with no calls to abstracts
+        ("foo", "foo.helper(7)"),
+        # constant of a module overriding an abstract module
+        ("bar_override", "bar_override.X"),
+    ],
+)
+def test_uninitialized_abstract_module_can_be_imported(make_input_bundle, imported, expr):
+    """
+    Test that an abstract module, or a module overriding it, can be imported
+    without being initialized, as long as no abstract method is reachable
+    """
+    contract = f"""
+import {imported}
 
 @external
 def bar() -> uint256:
-    return foo.helper(foo.X)
+    return {expr}
     """
 
     foo = """
@@ -839,7 +853,18 @@ def helper(x: uint256) -> uint256:
     return x + 1
     """
 
-    input_bundle = make_input_bundle({"foo.vy": foo})
+    bar_override = """
+import foo
+initializes: foo
+
+X: constant(uint256) = 7
+
+@override(foo)
+def some_method() -> uint256:
+    return 200
+    """
+
+    input_bundle = make_input_bundle({"foo.vy": foo, "bar_override.vy": bar_override})
 
     compile_code(contract, input_bundle=input_bundle)
 
