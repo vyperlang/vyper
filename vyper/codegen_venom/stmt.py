@@ -1249,8 +1249,9 @@ class Stmt:
     ) -> None:
         """ABI-encode a return containing unbounded sequences into a runtime-sized buffer.
 
-        Size from the declared type, but encode using the source layout in
-        encode_typ: widened DynArray elements can have different memory strides.
+        Size and encode using the source layout (ret_typ is the type of
+        ret_val, encode_typ its external-return wrapper): widened DynArray
+        elements can have different memory strides.
         The external-return tuple wrapper in encode_typ includes the outer
         ABI offset in the size, including for a top-level INF sequence.
         """
@@ -1351,7 +1352,7 @@ class Stmt:
             assert isinstance(ret_val, IRVariable)
             assert ret_src_typ is not None
             self._emit_external_runtime_sized_return(
-                ret_val, ret_typ, calculate_type_for_external_return(ret_src_typ)
+                ret_val, ret_src_typ, calculate_type_for_external_return(ret_src_typ)
             )
             return
 
@@ -1377,7 +1378,10 @@ class Stmt:
         if type_contains_unbounded_sequence(encode_typ):
             assert isinstance(encode_typ, TupleT)
             assert isinstance(ret_val, IRVariable)
-            self._emit_external_runtime_sized_return(ret_val, ret_typ, encode_typ)
+            if ret_src_typ is not None:
+                # ret_val has the source layout, not the declared one
+                encode_typ = calculate_type_for_external_return(ret_src_typ)
+            self._emit_external_runtime_sized_return(ret_val, ret_src_typ or ret_typ, encode_typ)
             return
 
         maxlen = encode_typ.abi_type.size_bound()
