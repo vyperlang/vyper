@@ -818,9 +818,13 @@ class FunctionAnalyzer(VyperNodeVisitorBase[None]):
             # Isn't the expected type the target type ?
             raise TypeMismatch(f"Expected type of {iter_type.value_type}", target_node)
 
-        # widen the type
-        # this replaces a type which can contain wildcards with one which cannot
-        expected = type(iter_type)(target_type, iter_type.length)
+        if iter_type.value_type.has_wildcard:
+            # widen the type
+            # this replaces a type which can contain wildcards with one which cannot
+            assert not target_type.has_wildcard
+            expected = type(iter_type)(target_type, iter_type.length)
+        else:
+            expected = iter_type
 
         self.expr_visitor.visit(iter_node, expected)
 
@@ -1447,7 +1451,24 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
             # Arrays allow most int types as index: Take the least specific
             index_type = get_possible_types_from_node(node.slice).pop()
 
-        self.visit(node.value, base_type)
+        # TODO: This condition is a simplification, since the two types can have wildcard in
+        # different spots, but it is always safe
+        expected: VyperType
+        if (
+            isinstance(base_type, (SArrayT, DArrayT))
+            and base_type.value_type.has_wildcard
+            and not typ.has_wildcard
+        ):
+            # widen the type
+            # this replaces a type which can contain wildcards with one which doesn't
+            if isinstance(base_type, SArrayT):
+                expected = SArrayT(typ, base_type.length)
+            else:
+                expected = DArrayT(typ, base_type.length)
+        else:
+            expected = base_type
+
+        self.visit(node.value, expected)
         self.visit(node.slice, index_type)
 
     def visit_Tuple(self, node: vy_ast.Tuple, typ: VyperType) -> None:

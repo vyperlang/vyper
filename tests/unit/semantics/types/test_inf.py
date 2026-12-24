@@ -1629,11 +1629,9 @@ def f(a: address, c: bool, d: bool):
 @pytest.mark.parametrize(
     "base", ['[b"x", staticcall I(a).source()]', '[staticcall I(a).source(), b"x"]']
 )
-def test_subscripted_list_literal_wildcard_call_element_types(
-    base, experimental_codegen, compiler_settings
-):
-    # the subscript does not pass its type on to the list, so the other
-    # element fixes the wildcard of the call return, whichever comes first
+def test_subscripted_list_literal_wildcard_call_element_types(base, compiler_settings):
+    # the subscript passes its expected element type on to the list,
+    # which fixes the wildcard of the call return, whichever comes first
     code = f"""
 interface I:
     def source() -> Bytes[...]: view
@@ -1643,21 +1641,14 @@ interface I:
 def f(a: address, i: uint256):
     extcall I(a).sink({base}[i])
     """
-    if not experimental_codegen:
-        with pytest.raises(StructureException) as e:
-            compiler.compile_code(code)
-        assert e.value.message == _wildcard_inf_message("Bytes[...]")
-        assert e.value.hint == WILDCARD_INF_HINT
-        return
-
     data = compiler.CompilerData(code, settings=compiler_settings)
 
     # trigger all phases until bytecode
     assert data.bytecode
 
     (node,) = data.annotated_vyper_module.get_descendants(vy_ast.List)
-    assert node._metadata["type"] == DArrayT(BytesT(INF), 2)
-    assert _call_return_types(node)["source"] == BytesT(INF)
+    assert node._metadata["type"] == DArrayT(BytesT(10), 2)
+    assert _call_return_types(node)["source"] == BytesT(10)
 
 
 @pytest.mark.parametrize(
