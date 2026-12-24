@@ -208,8 +208,10 @@ However these might prove too restrictive in your use-case, for this reason the 
 Calling abstract methods
 ========================
 
-Abstract methods are called in the same way concrete methods are.
-Additionally, calling the abstract methods of another module requires :ref:`using <uses-statement>` it.
+Abstract methods are called in the same way concrete methods are, with the following two requirements:
+
+* calling the abstract methods of another module ``M`` requires :ref:`using <uses-statement>` ``M``.
+* calling a method of another module ``M`` which calls (even indirectly) an abstract method requires either :ref:`using <uses-statement>` or :ref:`initializing <initializing-module>` ``M``.
 
 .. code-block:: vyper
 
