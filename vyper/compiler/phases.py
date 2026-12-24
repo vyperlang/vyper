@@ -225,8 +225,9 @@ class CompilerData:
         required for a compilation target.
         """
         module_t = self.annotated_vyper_module._metadata["type"]
+        imports = self.resolved_imports
 
-        validate_compilation_target(module_t, self.settings.experimental_codegen is True)
+        validate_compilation_target(module_t, imports, self.settings.experimental_codegen is True)
         return self.annotated_vyper_module
 
     @_compiler_phase
