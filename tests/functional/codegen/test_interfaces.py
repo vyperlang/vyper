@@ -639,9 +639,7 @@ def test_fail2() -> Bytes[3]:
         c.test_fail2()
 
 
-def test_json_abi_bytes_slice(
-    get_contract, experimental_codegen, make_input_bundle, compile_inf_code
-):
+def test_json_abi_bytes_slice(get_contract, experimental_codegen, make_input_bundle):
     external_contract = """
 @external
 def returns_Bytes3() -> Bytes[3]:
@@ -658,9 +656,12 @@ def foo(x: JSONInterface) -> Bytes[2]:
 
     input_bundle = make_input_bundle({"JSONInterface.json": json.dumps(ext_c.abi)})
 
-    # legacy codegen has no lowering for unbounded extcall return values
-    compile_inf_code(contract, input_bundle=input_bundle)
     if not experimental_codegen:
+        with pytest.raises(StructureException) as e:
+            compile_code(contract, input_bundle=input_bundle)
+        assert e.value.message == (
+            "Expression has type Bytes[...], but nothing allows inferring a concrete length."
+        )
         return
 
     c = get_contract(contract, input_bundle=input_bundle)

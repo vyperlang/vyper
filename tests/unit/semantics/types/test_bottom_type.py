@@ -71,8 +71,8 @@ def test_bottom_is_strict_subtype(typ):
 )
 def test_bottom_is_identity_for_wildcard_supremum(typ):
     # Empty list elements contribute no bounds, in either operand order.
-    assert type_supremum([typ], [BottomT()], keep_wildcards=True) == [typ]
-    assert type_supremum([BottomT()], [typ], keep_wildcards=True) == [typ]
+    assert type_supremum(typ, BottomT()) == typ
+    assert type_supremum(BottomT(), typ) == typ
 
 
 NEVER_IN_USER_PROGRAM_SOURCES = [

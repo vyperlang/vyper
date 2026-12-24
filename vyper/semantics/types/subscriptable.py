@@ -12,7 +12,7 @@ from vyper.exceptions import (
 )
 from vyper.semantics.analysis.levenshtein_utils import get_levenshtein_error_suggestions
 from vyper.semantics.data_locations import DataLocation
-from vyper.semantics.types.base import BottomT, VyperType
+from vyper.semantics.types.base import BottomT, VyperType, validate_wildcard_resolution
 from vyper.semantics.types.infinity import (
     INF,
     WILDCARD,
@@ -225,16 +225,11 @@ class SArrayT(_SequenceT):
     def has_wildcard(self):
         return self.value_type.has_wildcard
 
-    def resolve_wildcard(self):
-        resolved_value = self.value_type.resolve_wildcard()
+    def resolve_wildcard(self, node):
+        resolved_value = self.value_type.resolve_wildcard(node)
         if resolved_value is not self.value_type:
             return SArrayT(resolved_value, self.length)
         return self
-
-    def _merge_wildcards(self, other, keep_wildcards):
-        assert isinstance(other, SArrayT)
-        value_type = self.value_type.merge_wildcards(other.value_type, keep_wildcards)
-        return SArrayT(value_type, self.length)
 
     def compare_type(self, other):
         if isinstance(other, BottomT):
@@ -295,8 +290,8 @@ class DArrayT(_SequenceT):
 
         from vyper.semantics.types.function import MemberFunctionT
 
-        self.add_member("append", MemberFunctionT(self, "append", [self.value_type], None, True))
-        self.add_member("pop", MemberFunctionT(self, "pop", [], self.value_type, True))
+        self.add_member("append", MemberFunctionT(self, "append", (self.value_type,), None, True))
+        self.add_member("pop", MemberFunctionT(self, "pop", (), self.value_type, True))
         # `extend` requires a concrete destination length, so it is resolved
         # lazily in `get_member()` below: bounded receivers get the member
         # type, unbounded receivers a targeted error.
@@ -320,7 +315,7 @@ class DArrayT(_SequenceT):
 
             # `extend` accepts a DynArray of any length for the same value type
             any_length = DArrayT(self.value_type, INF)
-            return MemberFunctionT(self, "extend", [any_length], None, True)
+            return MemberFunctionT(self, "extend", (any_length,), None, True)
 
         if key not in self.members and is_bounded_length(self.length):
             namespace = {**self.members, "extend": None}
@@ -406,22 +401,15 @@ class DArrayT(_SequenceT):
                 f"(limit is {limit} (2**64) bytes)"
             )
 
-    def resolve_wildcard(self):
-        resolved_value = self.value_type.resolve_wildcard()
+    def resolve_wildcard(self, node):
+        resolved_value = self.value_type.resolve_wildcard(node)
+        if self.length is WILDCARD:
+            validate_wildcard_resolution(self, node)
         resolved_length = INF if self.length is WILDCARD else self.length
         self._validate_element_has_inline_size(resolved_value)
         if resolved_value is not self.value_type or resolved_length is not self.length:
             return DArrayT(resolved_value, resolved_length)
         return self
-
-    def _merge_wildcards(self, other, keep_wildcards):
-        assert isinstance(other, DArrayT)
-        value_type = self.value_type.merge_wildcards(other.value_type, keep_wildcards)
-        if keep_wildcards and other.length is WILDCARD:
-            return DArrayT(value_type, WILDCARD)
-        if not keep_wildcards and self.length is WILDCARD:
-            return DArrayT(value_type, other.length)
-        return DArrayT(value_type, self.length)
 
     def _compare_length(self, other):
 
@@ -546,16 +534,11 @@ class TupleT(VyperType):
     def has_wildcard(self):
         return any(m.has_wildcard for m in self.member_types)
 
-    def resolve_wildcard(self):
-        resolved = tuple(m.resolve_wildcard() for m in self.member_types)
+    def resolve_wildcard(self, node):
+        resolved = tuple(m.resolve_wildcard(node) for m in self.member_types)
         if resolved != self.member_types:
             return TupleT(resolved)
         return self
-
-    def _merge_wildcards(self, other, keep_wildcards):
-        assert isinstance(other, TupleT)
-        member_types = zip(self.member_types, other.member_types, strict=True)
-        return TupleT(tuple(x.merge_wildcards(y, keep_wildcards) for x, y in member_types))
 
     @property
     def size_in_bytes(self):

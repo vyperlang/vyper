@@ -7,7 +7,7 @@ from vyper.exceptions import (
     UnexpectedNodeType,
     UnexpectedValue,
 )
-from vyper.semantics.types.base import BottomT, VyperType
+from vyper.semantics.types.base import BottomT, VyperType, validate_wildcard_resolution
 from vyper.semantics.types.infinity import INF, WILDCARD, LengthUpperBound, length_to_json
 from vyper.semantics.types.utils import get_index_value
 from vyper.utils import ceil32
@@ -79,8 +79,9 @@ class _BytestringT(VyperType):
     def has_wildcard(self):
         return self.length is WILDCARD
 
-    def resolve_wildcard(self):
+    def resolve_wildcard(self, node):
         if self.length is WILDCARD:
+            validate_wildcard_resolution(self, node)
             return type(self)(INF)
         return self
 
@@ -105,12 +106,6 @@ class _BytestringT(VyperType):
             return False
 
         return self._length >= other._length
-
-    def _merge_wildcards(self, other, keep_wildcards):
-        assert isinstance(other, type(self))
-        if keep_wildcards:
-            return other if other.has_wildcard else self
-        return other if self.has_wildcard else self
 
     @classmethod
     def from_annotation(cls, node: vy_ast.VyperNode) -> "_BytestringT":

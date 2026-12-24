@@ -156,7 +156,7 @@ class BuiltinFunctionT(VyperType):
             assert self._has_varargs
         # varargs have no declared type, so a wildcard call return has no
         # bound to resolve against and its wildcards resolve to INF
-        ret.extend(get_exact_type_from_node(arg).resolve_wildcard() for arg in varargs)
+        ret.extend(get_exact_type_from_node(arg).resolve_wildcard(arg) for arg in varargs)
         return ret
 
     def infer_kwarg_types(self, node: vy_ast.Call) -> dict[str, VyperType]:

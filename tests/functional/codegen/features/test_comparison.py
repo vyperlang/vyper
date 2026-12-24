@@ -58,6 +58,7 @@ composite_compares = [
     ("(uint256, uint256)", "x: uint256, y: uint256", "(x, y)", "(y, x)"),
     ("uint256[2]", "", "self.arr", "self.arr"),
     ("uint256[2]", "a: uint256[2]", "a", "empty(uint256[2])"),
+    ("HashMap[uint256, uint256]", "", "self.map", "self.map"),
 ]
 
 
@@ -72,6 +73,8 @@ struct S:
     y: uint256
 
 arr: uint256[2]
+
+map: HashMap[uint256, uint256]
 
 @external
 def foo({args}) -> bool:
