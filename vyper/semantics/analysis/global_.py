@@ -230,15 +230,21 @@ def _validate_global_initializes_constraint(module_t: ModuleT, imports: ImportAn
                     module_str = f"`{module_t}`"
                 hint = f"add `initializes: {found_module.alias}` to {module_str}"
 
-            # if some modules initialize it, suggest initializing one of them instead
-            initializers = [
-                m._metadata["type"]
-                for m in imports.seen
-                if any(i.module_info.module_t == u for i in m._metadata["type"].initialized_modules)
-            ]
-            if len(initializers) > 0:
-                modules = ", ".join(f"`{m}`" for m in initializers)
-                hint = f"did you forget to `initializes:` one of the following modules? {modules}"
+            # if it is abstract and some modules initialize it, 
+            # suggest initializing one of them instead
+            if u.is_abstract:
+                initializers = [
+                    m._metadata["type"]
+                    for m in imports.seen
+                    if any(
+                        i.module_info.module_t == u for i in m._metadata["type"].initialized_modules
+                    )
+                ]
+                if len(initializers) > 0:
+                    modules = ", ".join(f"`{m}`" for m in initializers)
+                    hint = (
+                        f"did you forget to `initializes:` one of the following modules? {modules}"
+                    )
 
             err_list.append(InitializerException(msg, *uses, hint=hint))
 
