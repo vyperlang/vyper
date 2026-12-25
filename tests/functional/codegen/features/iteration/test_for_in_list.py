@@ -229,6 +229,56 @@ def foo() -> uint24:
     assert c.foo() == sum([1, 2, 3, 4])
 
 
+@pytest.mark.parametrize(
+    "typ, value, target_type, iter_expr, expected",
+    [
+        # spare capacity
+        ("DynArray[uint256, 10]", "[1, 2, 3]", "uint256", "C", [1, 2, 3]),
+        # full capacity
+        ("DynArray[uint256, 3]", "[1, 2, 3]", "uint256", "C", [1, 2, 3]),
+        # loop variable is wider than the items
+        ("DynArray[String[5], 4]", '["a", "bcd"]', "String[50]", "C", ["a", "bcd"]),
+        ("DynArray[uint256[2], 4]", "[[1, 2], [3, 4]]", "uint256[2]", "C", [[1, 2], [3, 4]]),
+        # member of a constant
+        ("DynArray[DynArray[uint256, 3], 4]", "[[1, 2], [3]]", "uint256", "C[0]", [1, 2]),
+        ("DynArray[uint256, 3][2]", "[[1, 2], [3]]", "uint256", "C[1]", [3]),
+        # member of a literal, which does not have a single type
+        ("uint256", "1", "uint256", "[[C, 2], [3, 4]][0]", [1, 2]),
+    ],
+)
+def test_constant_dyn_array_iter(get_contract, typ, value, target_type, iter_expr, expected):
+    code = f"""
+C: constant({typ}) = {value}
+
+@external
+def foo() -> DynArray[{target_type}, 10]:
+    ret: DynArray[{target_type}, 10] = []
+    for x: {target_type} in {iter_expr}:
+        ret.append(x)
+    return ret
+    """
+    c = get_contract(code)
+    assert c.foo() == expected
+
+
+def test_constant_dyn_array_iter_module(get_contract, make_input_bundle):
+    lib = """
+C: constant(DynArray[uint256, 10]) = [1, 2, 3]
+    """
+    code = """
+import lib
+
+@external
+def foo() -> uint256:
+    ret: uint256 = 0
+    for x: uint256 in lib.C:
+        ret = ret * 10 + x
+    return ret
+    """
+    c = get_contract(code, input_bundle=make_input_bundle({"lib.vy": lib}))
+    assert c.foo() == 123
+
+
 def test_basic_for_list_storage_address(get_contract):
     code = """
 addresses: address[3]
