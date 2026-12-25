@@ -821,6 +821,14 @@ class FunctionAnalyzer(VyperNodeVisitorBase[None]):
                 iter_type = DArrayT(target_type, len_)
             else:
                 iter_type = SArrayT(target_type, len_)
+
+            # a folded constant keeps its declared type, e.g. `DynArray[uint256, 10]`
+            if not isinstance(iter_node, vy_ast.List):
+                try:
+                    iter_type = get_exact_type_from_node(iter_node)
+                except (InvalidType, StructureException):
+                    # no single type, e.g. `[[1, 2], [3, 4]][0]`
+                    pass
         else:
             try:
                 iter_type = get_exact_type_from_node(iter_node)
