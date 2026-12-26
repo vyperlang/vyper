@@ -287,6 +287,78 @@ def _shl(x: uint256) -> uint256:
     assert c._shl(80) == 640
 
 
+def _shift(typ, x, op, y):
+    # python's `<<` and `>>`, wrapped to 256 bits
+    if typ == "bytes32":
+        return _shift("uint256", int.from_bytes(x, "big"), op, y).to_bytes(32, "big")
+    if op == ">>":
+        return x >> y
+    res = (x << y) % 2**256
+    return unsigned_to_signed(res, 256) if typ == "int256" else res
+
+
+@pytest.mark.parametrize("op", ["<<", ">>"])
+@pytest.mark.parametrize(
+    "typ,x",
+    [
+        ("uint256", 2**255 + 1),
+        ("int256", -(2**255) + 1),
+        ("bytes32", b"\x80" + b"\x00" * 30 + b"\x01"),
+    ],
+)
+@pytest.mark.parametrize(
+    "amount_typ,y",
+    [
+        ("uint8", 0),
+        ("uint8", 255),
+        ("uint256", 3),
+        ("uint256", 256),  # only fits in a uint256 amount
+    ],
+)
+def test_augassign_shift(get_contract, op, typ, x, amount_typ, y):
+    # GH 4820: the amount is any unsigned integer, whatever the type of `x`
+    code = f"""
+@external
+def binop(x: {typ}, y: {amount_typ}) -> {typ}:
+    return x {op} y
+
+@external
+def augassign(x: {typ}, y: {amount_typ}) -> {typ}:
+    z: {typ} = x
+    z {op}= y
+    return z
+    """
+    c = get_contract(code)
+    expected = _shift(typ, x, op, y)
+    assert c.augassign(x, y) == c.binop(x, y) == expected
+
+
+@pytest.mark.parametrize(
+    "amount,expected",
+    [
+        ("(127 if y > 0 else 0) + 1", 128),  # overflows int8
+        ("(255 if y > 0 else 0) + 1", 256),  # overflows uint8
+        ("(1 << y) >> 250", 32),  # `1 << 255` is negative as int256
+    ],
+)
+def test_shift_amount_typed_from_literals(get_contract, amount, expected):
+    # the amount takes the widest unsigned type
+    code = f"""
+@external
+def binop(x: uint256, y: uint256) -> uint256:
+    return x >> ({amount})
+
+@external
+def augassign(x: uint256, y: uint256) -> uint256:
+    z: uint256 = x
+    z >>= {amount}
+    return z
+    """
+    c = get_contract(code)
+    x = 2**256 - 1
+    assert c.binop(x, 255) == c.augassign(x, 255) == x >> expected
+
+
 fail_list = [
     (
         # cannot shift by non-uint bits
@@ -320,6 +392,85 @@ def foo(x: int8, y: uint8) -> int8:
 @external
 def foo(x: uint256, y: int128) -> uint256:
     return x << y
+    """,
+        TypeMismatch,
+    ),
+    (
+        # cannot shift by non-uint bits
+        """
+@external
+def foo(x: bytes32, y: bytes32) -> bytes32:
+    z: bytes32 = x
+    z <<= y
+    return z
+    """,
+        TypeMismatch,
+    ),
+    (
+        # cannot shift by non-uint bits
+        """
+@external
+def foo(x: int256, y: int256) -> int256:
+    z: int256 = x
+    z >>= y
+    return z
+    """,
+        TypeMismatch,
+    ),
+    (
+        # cannot shift by non-uint bits
+        """
+@external
+def foo(x: bytes32) -> bytes32:
+    z: bytes32 = x
+    z >>= z
+    return z
+    """,
+        TypeMismatch,
+    ),
+    (
+        # cannot shift by non-uint bits
+        """
+N: constant(int256) = 3
+
+@external
+def foo(x: int256) -> int256:
+    z: int256 = x
+    z <<= N
+    return z
+    """,
+        TypeMismatch,
+    ),
+    (
+        # cannot shift non-uint256/int256 argument
+        """
+@external
+def foo(x: uint8, y: uint256) -> uint8:
+    z: uint8 = x
+    z <<= y
+    return z
+    """,
+        InvalidOperation,
+    ),
+    (
+        # the amount is unsigned, so literal arithmetic in it cannot go
+        # below zero
+        """
+@external
+def foo(x: uint256) -> uint256:
+    return x << (2 - 3 + 5)
+    """,
+        TypeMismatch,
+    ),
+    (
+        # the amount is unsigned, so literal arithmetic in it cannot go
+        # below zero
+        """
+@external
+def foo(x: int256) -> int256:
+    z: int256 = x
+    z >>= 2 - 3 + 5
+    return z
     """,
         TypeMismatch,
     ),
