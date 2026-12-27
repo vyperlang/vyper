@@ -593,7 +593,7 @@ class ModuleAnalyzer(VyperNodeVisitorBase[None]):
 
             # grab exposed functions
             funcs = {fn_t: node for fn_t, node in self._all_functions.items() if fn_t.is_external}
-            type_.validate_implements(node, funcs)
+            type_.validate_implements(name, funcs)
 
             interface_types.append(type_)
 
@@ -1057,8 +1057,8 @@ def _parameter_override_discrepancy(
     )
 
 
-# note: substantial overlap with ContractFunctionT.implements and
-# ModuleT.validate_implements -- refactor to use common logic.
+# note: substantial overlap with ContractFunctionT.implementation_mismatch
+# and InterfaceT.validate_implements -- refactor to use common logic.
 def _compute_override_discrepancies(
     override_t: ContractFunctionT, abstract_t: ContractFunctionT
 ) -> ExceptionList:

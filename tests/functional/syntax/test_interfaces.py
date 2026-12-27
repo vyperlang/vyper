@@ -846,7 +846,81 @@ def bar():
     with pytest.raises(InterfaceViolation) as e:
         compiler.compile_code(code, input_bundle=input_bundle)
 
-    assert e.value.message == "Contract does not implement all interface functions: bar(), foobar()"
+    assert e.value.message == (
+        "Contract does not implement all interface functions:\n"
+        "  Foo.bar(): missing external function\n"
+        "  Foo.foobar(): missing external function"
+    )
+
+
+def test_interface_implementation_diagnostics():
+    code = """
+interface Foo:
+    def foo() -> uint256: view
+    def missing(): nonpayable
+    def bar(a: uint256, b: address): nonpayable
+    def baz() -> bool: nonpayable
+    def val() -> uint256: pure
+    def ok(x: Bytes[3]) -> Bytes[8]: view
+
+implements: Foo
+
+val: public(uint256)
+
+@external
+def foo() -> uint256:
+    return 0
+
+@external
+def bar(a: uint256, b: bool):
+    pass
+
+@external
+def baz() -> uint256:
+    return 0
+
+# Wider input and narrower output types are compatible.
+@external
+@view
+def ok(x: Bytes[8]) -> Bytes[3]:
+    return b"abc"
+    """
+
+    with pytest.raises(InterfaceViolation) as e:
+        compiler.compile_code(code)
+
+    assert e.value.message == (
+        "Contract does not implement all interface functions:\n"
+        "  Foo.bar(uint256,address): argument 2 has type bool, expected address\n"
+        "  Foo.baz(): return type is uint256, expected bool\n"
+        "  Foo.foo(): mutability is nonpayable, expected view (hint: use @view)\n"
+        "  Foo.missing(): missing external function\n"
+        "  Foo.val(): mutability is view, expected pure"
+    )
+
+
+@pytest.mark.parametrize(
+    "signature, implementation, reason",
+    [
+        ("f(a: uint256)", "f(): pass", "argument count is 0, expected 1"),
+        ("f() -> uint256", "f(): pass", "missing return value, expected uint256"),
+        ("f()", "f() -> bool: return True", "unexpected return type bool"),
+    ],
+)
+def test_interface_signature_mismatch(signature, implementation, reason):
+    code = f"""
+interface Foo:
+    def {signature}: nonpayable
+
+implements: Foo
+
+@external
+def {implementation}
+    """
+    with pytest.raises(InterfaceViolation) as e:
+        compiler.compile_code(code)
+
+    assert reason in e.value.message
 
 
 def test_intrinsic_interfaces_different_types(make_input_bundle, get_contract):
