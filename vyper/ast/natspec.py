@@ -113,9 +113,11 @@ def _parse_docstring(
             raise NatSpecSyntaxException(f"No description given for tag '@{tag}'", *err_args)
 
         if tag not in PARAM_FIELDS:
-            if tag in natspec:
+            # check the translated key, e.g. `@dev` is stored as "details"
+            key = translate_map.get(tag, tag)
+            if key in natspec:
                 raise NatSpecSyntaxException(f"Duplicate NatSpec field '@{tag}'", *err_args)
-            natspec[translate_map.get(tag, tag)] = " ".join(value.split())
+            natspec[key] = " ".join(value.split())
             continue
 
         tag = translate_map.get(tag, tag)
