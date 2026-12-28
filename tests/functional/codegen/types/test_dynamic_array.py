@@ -2099,7 +2099,9 @@ def foo() -> DynArray[uint256, 5]:
         ("[] if cond else staticcall y.bar()", False),
     ],
 )
-def test_extend_wildcard_return_runtime(make_input_bundle, get_contract, tx_failed, experimental_codegen, src, cond):
+def test_extend_wildcard_return_runtime(
+    make_input_bundle, get_contract, tx_failed, experimental_codegen, src, cond
+):
     # extend's parameter has a wildcard length, so the wildcard interface
     # return resolves to INF (venom only); a callee returning more than the
     # dst capacity must revert, not overflow the buffer

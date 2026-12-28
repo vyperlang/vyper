@@ -74,7 +74,6 @@ from vyper.semantics.types.function import (
     is_ellipsis_body,
 )
 from vyper.semantics.types.infinity import (
-    INF,
     WILDCARD,
     LengthUpperBound,
     is_runtime_sizable_return_type,
