@@ -223,6 +223,16 @@ CUSTOM_STATEMENT_TYPES = {"log": "Log"}
 # expression types that are replaced with `await`
 CUSTOM_EXPRESSION_TYPES = {"extcall": "ExtCall", "staticcall": "StaticCall"}
 
+# vyper ast type => the keyword it was written with
+_KEYWORDS_BY_TYPE = {
+    vyper_type: keyword
+    for types in (VYPER_CLASS_TYPES, CUSTOM_STATEMENT_TYPES, CUSTOM_EXPRESSION_TYPES)
+    for keyword, vyper_type in types.items()
+}
+
+# a translated keyword which is declared or assigned to, e.g. `yield: uint256`
+_KEYWORD_AS_TARGET = re.compile(r"\b(class|yield|await)\s*(?=:|=|[^\w\s()\[\]]{1,2}=)")
+
 
 class PreParser:
     # Compilation settings based on the directives in the source code
@@ -395,3 +405,20 @@ class PreParser:
             return 0
 
         return shift
+
+    def get_misused_keyword(self, lineno: int, col: int) -> Optional[str]:
+        """
+        Given the position of a python syntax error in the reformatted code, return
+        the vyper keyword which was used as a name there (e.g. `def log():`), if any
+        """
+        # python either reports the keyword itself, or the token right after it
+        start = col
+        line = self.reformatted_code.split("\n")[lineno - 1]
+        for m in _KEYWORD_AS_TARGET.finditer(line):
+            if m.end() == col:
+                start = m.start()
+
+        vyper_type = self.keyword_translations.get((lineno, start))
+        if vyper_type is None:
+            return None
+        return _KEYWORDS_BY_TYPE[vyper_type]
