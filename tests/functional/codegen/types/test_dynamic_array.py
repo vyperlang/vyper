@@ -2142,7 +2142,10 @@ def extend_from(x: address, cond: bool) -> DynArray[uint256, 5]:
         # TODO: This case should compile, at least for the ternary-less case
         with pytest.raises(StructureException) as e:
             compile_code(caller_code, input_bundle=input_bundle)
-        assert e.value.message == "unbounded sequence types require --experimental-codegen"
+        assert (
+            e.value.message == "Expression has type DynArray[uint256, ...], "
+            "but nothing allows inferring a concrete length."
+        )
         return
 
     short_c = get_contract(short_impl, input_bundle=input_bundle)
@@ -2293,7 +2296,10 @@ def go(x: address) -> DynArray[DynArray[uint256, 2], 3]:
         # TODO: This case should compile
         with pytest.raises(StructureException) as e:
             compile_code(caller_code, input_bundle=input_bundle)
-        assert e.value.message == "unbounded sequence types require --experimental-codegen"
+        assert (
+            e.value.message == "Expression has type DynArray[DynArray[uint256, 2], ...], "
+            "but nothing allows inferring a concrete length."
+        )
         return
 
     impl_c = get_contract(impl, input_bundle=input_bundle)

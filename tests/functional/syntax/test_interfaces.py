@@ -532,7 +532,12 @@ def foo() -> DynArray[uint256, 5]:
     """
 
     # TODO: This case should compile in both codegen
-    compile_inf_code(code, input_bundle=input_bundle)
+    compile_inf_code(
+        code,
+        legacy_message="Expression has type DynArray[uint256, ...], "
+        "but nothing allows inferring a concrete length.",
+        input_bundle=input_bundle,
+    )
 
 
 def test_wildcard_darray_param_and_return_extended(make_input_bundle, compile_inf_code):
@@ -561,7 +566,12 @@ def foo() -> DynArray[uint256, 5]:
 """
 
     # TODO: This case should compile in both codegen
-    compile_inf_code(code, input_bundle=input_bundle)
+    compile_inf_code(
+        code,
+        legacy_message="Expression has type DynArray[uint256, ...], "
+        "but nothing allows inferring a concrete length.",
+        input_bundle=input_bundle,
+    )
 
 
 def test_builtins_not_found(make_input_bundle):
