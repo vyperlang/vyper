@@ -940,3 +940,15 @@ def _f() -> uint256[1]:
     c = get_contract(code)
     output = c.gen_func_1()
     assert output == [42]
+
+
+def test_nested_list_with_incomparable_element_bounds(get_contract):
+    # the first element needs the larger outer bound and the second one the
+    # larger inner bound, so neither has a type which fits the other
+    code = """
+@external
+def foo() -> DynArray[DynArray[uint256, 2], 3][2]:
+    return [[[1], [], [2]], [[3, 4]]]
+    """
+    c = get_contract(code)
+    assert c.foo() == [[[1], [], [2]], [[3, 4]]]

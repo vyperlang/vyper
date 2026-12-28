@@ -2,6 +2,7 @@ from itertools import permutations
 
 import pytest
 
+from vyper.compiler import compile_code
 from vyper.exceptions import (
     ArrayIndexException,
     InvalidOperation,
@@ -272,3 +273,31 @@ def test_tuple_subscript(build_node, namespace):
     types_list = get_possible_types_from_node(node)
 
     assert types_list == [namespace["bar"].typ]
+
+
+@pytest.mark.parametrize("array_type", ["{}[1]", "DynArray[{}, 1]"])
+def test_nested_list_checking_is_linear_in_depth(monkeypatch, array_type):
+    def count_array_types(depth):
+        typ = "uint256"
+        for _ in range(depth):
+            typ = array_type.format(typ)
+        code = f"""
+@external
+def foo():
+    x: {typ} = {"[" * depth}1{"]" * depth}
+    """
+        count = 0
+        original = DArrayT.__init__
+
+        def counted(self, *args):
+            nonlocal count
+            count += 1
+            original(self, *args)
+
+        with monkeypatch.context() as m:
+            m.setattr(DArrayT, "__init__", counted)
+            compile_code(code, output_formats=["annotated_ast_dict"])
+        return count
+
+    # one more type per level at most, rather than twice as many
+    assert count_array_types(8) - count_array_types(4) <= 4

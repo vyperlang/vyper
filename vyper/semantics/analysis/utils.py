@@ -750,6 +750,42 @@ def get_common_types(*nodes: vy_ast.VyperNode, filter_fn: Callable = None) -> Li
     return common_types
 
 
+def _list_literal_matches(node: vy_ast.List, expected: VyperType) -> bool:
+    """
+    Check a list literal against a known type, one element at a time.
+
+    `get_possible_types_from_node` returns both a static and a dynamic array
+    for each possible element type, so its result doubles in size with each
+    level of nesting. Following the structure of `expected` avoids that.
+
+    `False` means that the match could not be confirmed here, not that the
+    literal is invalid.
+    """
+    if expected.has_wildcard:
+        return False
+
+    count = len(node.elements)
+    if isinstance(expected, SArrayT):
+        if count != expected.length:
+            return False
+    elif isinstance(expected, DArrayT):
+        if isinstance(expected.length, int) and count > expected.length:
+            return False
+    else:
+        return False
+
+    for element in node.elements:
+        if isinstance(element, vy_ast.List):
+            if not _list_literal_matches(element, expected.value_type):
+                return False
+        else:
+            possible_types = get_possible_types_from_node(element)
+            if not any(t.is_subtype_of(expected.value_type) for t in possible_types):
+                return False
+
+    return True
+
+
 def validate_expected_type(node, expected_type):
     """
     Validate that the given node matches the expected type(s)
@@ -783,6 +819,14 @@ def validate_expected_type(node, expected_type):
                     pass
         else:
             # fail block
+            pass
+
+    if isinstance(node, vy_ast.List):
+        try:
+            if any(_list_literal_matches(node, t) for t in expected_type):
+                return
+        except VyperException:
+            # an element is invalid; let the code below report it
             pass
 
     try:
