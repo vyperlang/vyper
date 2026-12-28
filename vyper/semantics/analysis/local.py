@@ -681,6 +681,9 @@ class FunctionAnalyzer(VyperNodeVisitorBase[None]):
             )
 
         if info.location == DataLocation.CALLDATA:
+            # Constructor arguments are treated as calldata here but come from initcode.
+            if func_t.is_constructor:
+                raise ImmutableViolation("Cannot assign to constructor argument")
             raise ImmutableViolation("Cannot write to calldata")
 
         if info.location == DataLocation.CODE:

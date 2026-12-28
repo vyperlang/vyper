@@ -192,8 +192,23 @@ def foo(f: Foo) -> Foo:
     ],
 )
 def test_immutability_violations(bad_code):
-    with raises(ImmutableViolation):
+    with raises(ImmutableViolation) as e:
         compiler.compile_code(bad_code)
+
+    assert e.value.message == "Cannot write to calldata"
+
+
+@pytest.mark.parametrize("statement", ["a = 10", "b[0] = 10", "b.append(10)"])
+def test_constructor_argument_immutability(statement):
+    code = f"""
+@deploy
+def __init__(a: uint256, b: DynArray[uint256, 10]):
+    {statement}
+    """
+    with raises(ImmutableViolation) as e:
+        compiler.compile_code(code)
+
+    assert e.value.message == "Cannot assign to constructor argument"
 
 
 @pytest.mark.parametrize(
