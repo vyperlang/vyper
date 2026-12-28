@@ -314,7 +314,8 @@ class DArrayT(_SequenceT):
             from vyper.semantics.types.function import MemberFunctionT
 
             # `extend` accepts a DynArray of any length for the same value type
-            any_length = DArrayT(self.value_type, INF)
+            # TODO: Replace the wildcard with INF once we don't need this for legacy
+            any_length = DArrayT(self.value_type, WILDCARD)
             return MemberFunctionT(self, "extend", (any_length,), None, True)
 
         if key not in self.members and is_bounded_length(self.length):
