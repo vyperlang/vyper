@@ -16,6 +16,7 @@ from vyper.exceptions import (
     ImmutableViolation,
     OverflowException,
     StateAccessViolation,
+    StructureException,
     TypeMismatch,
     UnknownAttribute,
 )
@@ -2090,10 +2091,20 @@ def foo() -> DynArray[uint256, 5]:
     assert "x.bar()" in exc_info.value.message
 
 
-def test_extend_wildcard_return_runtime(make_input_bundle, get_contract, tx_failed):
-    # the wildcard interface return is decoded against the dst capacity
-    # (the only concrete length at the call site); a callee returning
-    # more than the dst capacity must revert, not overflow the buffer
+@pytest.mark.parametrize(
+    "src, cond",
+    [
+        ("staticcall y.bar()", True),
+        ("staticcall y.bar() if cond else []", True),
+        ("[] if cond else staticcall y.bar()", False),
+    ],
+)
+def test_extend_wildcard_return_runtime(
+    make_input_bundle, get_contract, tx_failed, experimental_codegen, src, cond
+):
+    # extend's parameter has a wildcard length, so the wildcard interface
+    # return resolves to INF (venom only); a callee returning more than the
+    # dst capacity must revert, not overflow the buffer
     ifoo_code = """
 @view
 def bar() -> DynArray[uint256, ...]:
@@ -2114,27 +2125,38 @@ def bar() -> DynArray[uint256, 10]:
     return [1, 2, 3, 4, 5, 6, 7, 8, 9]
 """
 
-    caller_code = """
+    caller_code = f"""
 import foo as Foo
 
 my_array: DynArray[uint256, 5]
 
 @external
-def extend_from(x: address) -> DynArray[uint256, 5]:
+def extend_from(x: address, cond: bool) -> DynArray[uint256, 5]:
     y: Foo = Foo(x)
     self.my_array = [1]
-    self.my_array.extend(staticcall y.bar())
+    self.my_array.extend({src})
     return self.my_array
 """
 
     input_bundle = make_input_bundle({"foo.vyi": ifoo_code})
+
+    if not experimental_codegen:
+        # TODO: This case should compile, at least for the ternary-less case
+        with pytest.raises(StructureException) as e:
+            compile_code(caller_code, input_bundle=input_bundle)
+        assert (
+            e.value.message == "Expression has type DynArray[uint256, ...], "
+            "but nothing allows inferring a concrete length."
+        )
+        return
+
     short_c = get_contract(short_impl, input_bundle=input_bundle)
     long_c = get_contract(long_impl, input_bundle=input_bundle)
     c = get_contract(caller_code, input_bundle=input_bundle)
 
-    assert c.extend_from(short_c.address) == [1, 1, 2, 3]
+    assert c.extend_from(short_c.address, cond) == [1, 1, 2, 3]
     with tx_failed():
-        c.extend_from(long_c.address)
+        c.extend_from(long_c.address, cond)
 
 
 def test_extend_wildcard_element_return_runtime(make_input_bundle, get_contract, tx_failed):
@@ -2226,12 +2248,13 @@ def go(x: address) -> DynArray[DynArray[uint256, 2], 3]:
     assert eq_c.go(impl_c.address) == [[9], [1, 2], [3]]
 
 
-def test_extend_deep_wildcard_return_runtime(make_input_bundle, get_contract, tx_failed):
-    # wildcards at both levels: the candidate has no concrete length at the
-    # top level, so the fallback specializes the whole return against the
-    # dst type (borrowing the dst capacity at both levels, unlike the
-    # element-wildcard case above, which keeps the declared outer bound).
-    # a callee return longer than the dst at either level reverts at decode.
+def test_extend_deep_wildcard_return_runtime(
+    make_input_bundle, get_contract, tx_failed, experimental_codegen
+):
+    # wildcards at both levels: the inner length is taken from the dst
+    # element type, but nothing gives the outer one a concrete length, so
+    # it resolves to INF (venom only). a callee return longer than the dst
+    # at either level reverts.
     ifoo_code = """
 @view
 def bar() -> DynArray[DynArray[uint256, ...], ...]:
@@ -2270,6 +2293,17 @@ def go(x: address) -> DynArray[DynArray[uint256, 2], 3]:
 """
 
     input_bundle = make_input_bundle({"foo.vyi": ifoo_code})
+
+    if not experimental_codegen:
+        # TODO: This case should compile
+        with pytest.raises(StructureException) as e:
+            compile_code(caller_code, input_bundle=input_bundle)
+        assert (
+            e.value.message == "Expression has type DynArray[DynArray[uint256, 2], ...], "
+            "but nothing allows inferring a concrete length."
+        )
+        return
+
     impl_c = get_contract(impl, input_bundle=input_bundle)
     long_outer_c = get_contract(impl_long_outer, input_bundle=input_bundle)
     long_inner_c = get_contract(impl_long_inner, input_bundle=input_bundle)

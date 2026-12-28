@@ -1670,7 +1670,9 @@ class RawCreate(_CreateBase):
         bytecode_type = get_possible_types_from_node(node.args[0]).pop()
         if is_bounded_length(bytecode_type.length) and bytecode_type.length > EIP_3860_LIMIT:
             raise TypeMismatch(f"initcode length cannot exceed {EIP_3860_LIMIT}", node.args[0])
-        ctor_arg_types = [get_exact_type_from_node(arg).resolve_wildcard() for arg in node.args[1:]]
+        ctor_arg_types = [
+            get_exact_type_from_node(arg).resolve_wildcard(arg) for arg in node.args[1:]
+        ]
         for arg, arg_t in zip(node.args[1:], ctor_arg_types, strict=True):
             if not is_runtime_sizable_type(arg_t):
                 raise StructureException(

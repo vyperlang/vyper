@@ -1,5 +1,8 @@
 import pytest
 
+from vyper.compiler import compile_code
+from vyper.exceptions import StructureException
+
 simple_cases = [
     (
         """
@@ -682,7 +685,7 @@ def memory_or_storage(
     ],
 )
 def test_ternary_wildcard_call_arm_as_for_loop_iterable(
-    get_contract, iterable, bounded_first, test
+    get_contract, experimental_codegen, iterable, bounded_first, test
 ):
     # the loop variable does not pass its type on to the iterable, so the
     # other arm fixes the bounds of the call return, whichever comes first
@@ -710,6 +713,16 @@ def do_it(addr: address, b: bool) -> DynArray[Bytes[10], 2]:
         ys.append(x)
     return ys
     """
+
+    # nothing bounds the length of `wide()`, so it resolves to INF
+    if not experimental_codegen:
+        with pytest.raises(StructureException) as e:
+            compile_code(caller_code)
+        assert e.value.message == (
+            "Expression has type DynArray[Bytes[10], ...], but nothing allows inferring "
+            "a concrete length."
+        )
+        return
 
     target = get_contract(target_code)
     caller = get_contract(caller_code)

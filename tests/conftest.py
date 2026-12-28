@@ -107,12 +107,14 @@ def compile_inf_code(experimental_codegen):
     them; legacy codegen rejects them at analysis time.
     """
 
-    def _compile(code, **kwargs):
+    def _compile(
+        code, legacy_message="unbounded sequence types require --experimental-codegen", **kwargs
+    ):
         if experimental_codegen:
             return compile_code(code, **kwargs)
         with pytest.raises(StructureException) as e:
             compile_code(code, **kwargs)
-        assert e.value.message == "unbounded sequence types require --experimental-codegen"
+        assert e.value.message == legacy_message
         return None
 
     return _compile

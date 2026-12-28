@@ -324,7 +324,7 @@ def _module_at(module_t):
         # abstraction)
         underlying_type=TYPE_T(module_t),
         name="__at__",
-        arg_types=[AddressT()],
+        arg_types=(AddressT(),),
         return_type=module_t.interface,
         is_modifying=False,
     )

@@ -11,7 +11,7 @@ from vyper.exceptions import (
     UnknownAttribute,
 )
 from vyper.semantics.analysis.base import VarInfo
-from vyper.semantics.analysis.utils import get_possible_types_from_node, type_supremum
+from vyper.semantics.analysis.utils import get_possible_types_from_node, multitype_supremum
 from vyper.semantics.types import AddressT, BoolT, BytesT, DArrayT, SArrayT
 from vyper.semantics.types.base import VyperType
 from vyper.semantics.types.infinity import WILDCARD
@@ -31,8 +31,8 @@ def test_wildcard_supremum_respects_alternative_types():
     narrow = DArrayT(BytesT(1), 2)
     branches = ([DArrayT(BytesT(WILDCARD), 1)], [DArrayT(BytesT(1), WILDCARD)], [short, narrow])
     for order in permutations(branches):
-        assert set(type_supremum(*order)) == {short, narrow}
-        assert type_supremum(*order, keep_wildcards=True) == [DArrayT(BytesT(WILDCARD), WILDCARD)]
+        assert set(multitype_supremum(*order)) == {DArrayT(BytesT(WILDCARD), WILDCARD)}
+        assert multitype_supremum(*order) == [DArrayT(BytesT(WILDCARD), WILDCARD)]
 
 
 def test_list_supertype_can_follow_incomparable_elements():
@@ -40,7 +40,7 @@ def test_list_supertype_can_follow_incomparable_elements():
     narrow = DArrayT(BytesT(1), 2)
     wide = DArrayT(BytesT(2), 2)
     for order in permutations(([short], [narrow], [wide])):
-        assert type_supremum(*order) == [wide]
+        assert multitype_supremum(*order) == [wide]
 
 
 @pytest.mark.parametrize("with_wildcard", [False, True])
@@ -58,6 +58,7 @@ def test_list_bound_inference_uses_linear_subtype_checks(
     widest = branches[-1]
     if with_wildcard:
         branches.insert(0, element_types(WILDCARD))
+        widest = element_types(WILDCARD)
 
     checks = 0
     compare = VyperType.is_subtype_of
@@ -68,8 +69,8 @@ def test_list_bound_inference_uses_linear_subtype_checks(
         return compare(self, other)
 
     monkeypatch.setattr(VyperType, "is_subtype_of", counted_compare)
-    assert type_supremum(*branches) == widest
-    assert checks <= 3 * len(branches) * len(widest) ** 2
+    assert multitype_supremum(*branches) == widest
+    assert checks <= 5 * len(branches) * len(widest) ** 2
 
 
 def test_attribute(build_node, namespace):

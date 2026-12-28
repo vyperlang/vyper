@@ -74,9 +74,7 @@ from vyper.semantics.types.function import (
     is_ellipsis_body,
 )
 from vyper.semantics.types.infinity import (
-    INF,
     WILDCARD,
-    Inf,
     LengthUpperBound,
     is_runtime_sizable_return_type,
     is_runtime_sizable_type,
@@ -805,6 +803,11 @@ class FunctionAnalyzer(VyperNodeVisitorBase[None]):
             self.expr_visitor.visit(arg, target_type)
 
     def _analyse_list_iter(self, target_node, iter_node, target_type):
+        # for <target_node>: <target_type> in <iter_node>
+
+        # TODO: this whole function should boil down to:
+        # validate_expected_type(iter_node, (SArrayT(target_type, <any>),DArrayT(target_type, INF)))
+
         # iteration over a variable or literal list
         iter_val = iter_node.reduced()
 
@@ -828,8 +831,6 @@ class FunctionAnalyzer(VyperNodeVisitorBase[None]):
             except (InvalidType, StructureException):
                 raise InvalidType("Not an iterable type", iter_node)
 
-        # CMC 2024-02-09 TODO: use validate_expected_type once we have DArrays
-        # with generic length.
         if not isinstance(iter_type, (DArrayT, SArrayT)):
             raise InvalidType("Not an iterable type", iter_node)
 
@@ -841,7 +842,15 @@ class FunctionAnalyzer(VyperNodeVisitorBase[None]):
             # Isn't the expected type the target type ?
             raise TypeMismatch(f"Expected type of {iter_type.value_type}", target_node)
 
-        self.expr_visitor.visit(iter_node, iter_type)
+        if iter_type.value_type.has_wildcard:
+            # widen the type
+            # this replaces a type which can contain wildcards with one which cannot
+            assert not target_type.has_wildcard
+            expected = type(iter_type)(target_type, iter_type.length)
+        else:
+            expected = iter_type
+
+        self.expr_visitor.visit(iter_node, expected)
 
         # get the root varinfo from iter_val in case we need to peer
         # through folded constants
@@ -995,18 +1004,18 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
         `pos` is only used for location information in error messages (if present)
         """
 
-        def interpolate_length(min_l: LengthUpperBound, max_l: LengthUpperBound) -> int | Inf:
+        def interpolate_length(
+            min_l: LengthUpperBound, max_l: LengthUpperBound
+        ) -> LengthUpperBound:
+
             if min_l != WILDCARD:
                 return min_l
-            elif max_l != WILDCARD:
-                return max_l
-            else:
-                return INF
+            return max_l
 
         assert min_t.is_subtype_of(max_t)
 
         if isinstance(min_t, BottomT):
-            return max_t.resolve_wildcard()
+            return max_t.resolve_wildcard(pos)
 
         if isinstance(min_t, DArrayT):
             assert isinstance(max_t, DArrayT)
@@ -1014,7 +1023,7 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
 
             new_l = interpolate_length(min_t.length, max_t.length)
             DArrayT._validate_element_has_inline_size(new_vt, node=pos)
-            return DArrayT(new_vt, new_l)
+            return DArrayT(new_vt, new_l).resolve_wildcard(pos)
 
         if isinstance(min_t, SArrayT):
             assert isinstance(max_t, SArrayT)
@@ -1025,12 +1034,12 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
         if isinstance(min_t, BytesT):
             assert isinstance(max_t, BytesT)
 
-            return BytesT(interpolate_length(min_t.length, max_t.length))
+            return BytesT(interpolate_length(min_t.length, max_t.length)).resolve_wildcard(pos)
 
         if isinstance(min_t, StringT):
             assert isinstance(max_t, StringT)
 
-            return StringT(interpolate_length(min_t.length, max_t.length))
+            return StringT(interpolate_length(min_t.length, max_t.length)).resolve_wildcard(pos)
 
         if isinstance(min_t, TupleT):
             assert isinstance(max_t, TupleT)
@@ -1049,7 +1058,7 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
 
         # keep the wildcards of list literal and ternary operands, so that
         # `typ` fixes them instead of the first operand
-        possible_types = get_possible_types_from_node(node, keep_wildcards=True)
+        possible_types = get_possible_types_from_node(node)
 
         candidates = [t for t in possible_types if t.is_subtype_of(typ)]
         assert len(candidates) == 1
@@ -1317,32 +1326,6 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
                     )
                 self.function_analyzer._handle_modification(node.func.value)
             for arg, arg_type in zip(node.args, func_type.arg_types, strict=True):
-                if func_type.name == "extend":
-                    # extend's parameter is `DynArray[..., INF]`; derive a
-                    # concrete expected type for the arg. candidates with a
-                    # wildcard top-level length specialize against the
-                    # destination type (the only concrete length at the call
-                    # site). interpolating against the parameter type fills
-                    # `Never` holes (empty literals carry no element type,
-                    # e.g. `x.extend([[]])`) and element wildcards with the
-                    # dst element type while keeping the candidate's own
-                    # lengths: the source length is extend's runtime
-                    # contract, so an over-capacity source reverts at
-                    # runtime instead of failing type checking.
-                    assert isinstance(arg_type, DArrayT)  # sanity check
-                    assert arg_type.length is INF
-                    dst_typ = func_type.underlying_type
-                    assert isinstance(dst_typ, DArrayT)  # mypy hint
-                    possible_types: list[VyperType] = []
-                    for t in get_possible_types_from_node(arg):
-                        if isinstance(t, DArrayT) and t.length is WILDCARD:
-                            continue
-                        if not t.is_subtype_of(arg_type):
-                            continue
-                        interpolated = self._interpolate(t, arg_type, pos=arg)
-                        assert not interpolated.has_wildcard
-                        possible_types.append(interpolated)
-                    arg_type = next(iter(possible_types), dst_typ)
                 self.visit(arg, arg_type)
         else:
             # builtin functions and interfaces
@@ -1440,6 +1423,12 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
                     assert isinstance(index, vy_ast.Int)  # help mypy
                     value_type = possible_type.member_types[index.value]
                 else:
+                    # skip arrays containing wildcards,
+                    # since they might get transformed into invalid ones later
+                    # TODO: these types should really not be created in the first place
+                    if isinstance(possible_type, SArrayT) and possible_type.value_type.has_wildcard:
+                        continue
+
                     assert isinstance(possible_type, (SArrayT, DArrayT, HashMapT))
                     value_type = possible_type.value_type
 
@@ -1460,7 +1449,24 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
             # Arrays allow most int types as index: Take the least specific
             index_type = get_possible_types_from_node(node.slice).pop()
 
-        self.visit(node.value, base_type)
+        # TODO: This condition is a simplification, since the two types can have wildcard in
+        # different spots, but it is always safe
+        expected: VyperType
+        if (
+            isinstance(base_type, (SArrayT, DArrayT))
+            and base_type.value_type.has_wildcard
+            and not typ.has_wildcard
+        ):
+            # widen the type
+            # this replaces a type which can contain wildcards with one which doesn't
+            if isinstance(base_type, SArrayT):
+                expected = SArrayT(typ, base_type.length)
+            else:
+                expected = DArrayT(typ, base_type.length)
+        else:
+            expected = base_type
+
+        self.visit(node.value, expected)
         self.visit(node.slice, index_type)
 
     def visit_Tuple(self, node: vy_ast.Tuple, typ: VyperType) -> None:
