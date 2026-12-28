@@ -1471,8 +1471,8 @@ def _call_return_types(node):
 @pytest.mark.parametrize(
     "elements",
     [
-        "staticcall I(a).wide(), staticcall I(a).short(), xs",
-        "staticcall I(a).short() if cond else staticcall I(a).wide(), xs",
+        ["staticcall I(a).wide()", "staticcall I(a).short()", "xs"],
+        ["staticcall I(a).short() if cond else staticcall I(a).wide()", "xs"],
     ],
 )
 def test_wildcard_list_preserves_fixed_sibling_limit(elements):
@@ -1484,11 +1484,17 @@ interface I:
 
 @external
 def f(a: address, xs: DynArray[Bytes[1], 2], cond: bool):
-    extcall I(a).sink([{elements}])
+    extcall I(a).sink([{", ".join(elements)}])
     """
     # The sink can fix the return wildcard to 1, but xs can contain two items.
-    with pytest.raises(TypeMismatch, match=r"expected DynArray\[Bytes\[2\], 1\]"):
+    with pytest.raises(TypeMismatch) as excinfo:
         compiler.compile_code(code)
+
+    count = len(elements)
+    assert excinfo.value.message == (
+        "Expected DynArray[DynArray[Bytes[2], 1], ...] but literal can only be cast as "
+        f"DynArray[Bytes[2], 2][{count}] or DynArray[DynArray[Bytes[2], 2], {count}]."
+    )
 
 
 @pytest.mark.parametrize(
