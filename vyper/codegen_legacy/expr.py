@@ -791,7 +791,6 @@ class Expr:
 
     def parse_Tuple(self):
         tuple_elements = [Expr(x, self.context).ir_node for x in self.expr.elements]
-        # A folded tuple can have wider bounds than its individual elements.
         return IRnode.from_list(["multi"] + tuple_elements, typ=self.expr._metadata["type"])
 
     def parse_IfExp(self):
