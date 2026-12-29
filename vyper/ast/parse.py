@@ -85,7 +85,10 @@ def _parse_to_ast(
         keyword = None
 
         if offset is not None and e.lineno is not None:  # help mypy
-            keyword = pre_parser.get_misused_keyword(e.lineno, offset)
+            # indentation errors are reported at the start of the statement,
+            # where the keyword can be used correctly
+            if not isinstance(e, IndentationError):
+                keyword = pre_parser.get_misused_keyword(e.lineno, offset)
             # adjust the column of the error if it was modified by the pre-parser
             offset += pre_parser.shift_for(e.lineno, offset)
 

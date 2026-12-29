@@ -230,6 +230,12 @@ def test_class_keyword_as_name_hint(keyword):
         "def foo():\n    a: uint256 = staticcall self.b.c(d e)",
         "def foo():\n    extcall self.b.c() d",
         "event Foo\n    a: uint256",
+        # wrong indentation
+        "def foo():\n    if True:\n    log Foo()",
+        "def foo():\n    if True:\n    extcall self.b.c()",
+        "def foo():\nevent Foo:\n    a: uint256",
+        # python counts `\r` as a newline
+        "x: uint256\rdef foo():\r    return +",
     ],
 )
 def test_no_hint_for_correct_keyword(bad_code):

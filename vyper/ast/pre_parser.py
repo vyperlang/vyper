@@ -413,7 +413,8 @@ class PreParser:
         """
         # python either reports the keyword itself, or the token right after it
         start = col
-        line = self.reformatted_code.split("\n")[lineno - 1]
+        # python also counts `\r` as a newline
+        line = re.split(r"\r\n|\r|\n", self.reformatted_code)[lineno - 1]
         for m in _KEYWORD_AS_TARGET.finditer(line):
             if m.end() == col:
                 start = m.start()
