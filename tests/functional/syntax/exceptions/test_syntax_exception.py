@@ -230,6 +230,14 @@ def test_class_keyword_as_name_hint(keyword):
         "def foo():\n    a: uint256 = staticcall self.b.c(d e)",
         "def foo():\n    extcall self.b.c() d",
         "event Foo\n    a: uint256",
+        # missing comma or operator before the keyword
+        "def foo():\n    a: uint256[2] = [extcall self.b.c() extcall self.b.d()]",
+        "def foo():\n    a: uint256 = max(staticcall self.b.c() staticcall self.b.d())",
+        "def foo():\n    a: uint256 = 1 staticcall self.b.c()",
+        "def foo():\n    a: uint256 = 1 log Foo()",
+        # unexpected token after the keyword
+        "def foo():\n    a: uint256 = staticcall = self.b.c()",
+        "struct = Foo:\n    a: uint256",
         # wrong indentation
         "def foo():\n    if True:\n    log Foo()",
         "def foo():\n    if True:\n    extcall self.b.c()",
