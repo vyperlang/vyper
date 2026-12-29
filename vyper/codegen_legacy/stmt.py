@@ -356,10 +356,13 @@ class Stmt:
                 ):
                     raise CodegenPanic("unreachable")
 
-        with target.cache_when_complex("_loc") as (b, target):
+        with target.cache_when_complex("_loc") as (b1, target):
             left = IRnode.from_list(LOAD(target), typ=target.typ)
-            new_val = Expr.handle_binop(self.stmt.op, left, right, self.context)
-            return b.resolve(STORE(target, new_val))
+            # load the target before the rhs is evaluated, which can write to
+            # it. `handle_binop` does not do that for the bitwise operators.
+            with left.cache_when_complex("_lhs") as (b2, left):
+                new_val = Expr.handle_binop(self.stmt.op, left, right, self.context)
+                return b1.resolve(b2.resolve(STORE(target, new_val)))
 
     def parse_Continue(self):
         return IRnode.from_list("continue")

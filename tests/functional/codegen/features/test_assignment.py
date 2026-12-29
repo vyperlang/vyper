@@ -305,6 +305,49 @@ def test_augassign_rhs_writes_lhs_fixed_location(get_contract, source):
     assert c.entry() == (15, 7)
 
 
+# the target is loaded before the rhs is evaluated, also if the rhs overwrites
+# the target itself.
+@pytest.mark.parametrize("target", ["self.x", "self.a[1]", "self.m[1]", "self.s.a"])
+@pytest.mark.parametrize(
+    "op,expected",
+    [
+        ("+", 13 + 7),
+        ("-", 13 - 7),
+        ("*", 13 * 7),
+        ("//", 13 // 7),
+        ("%", 13 % 7),
+        ("&", 13 & 7),
+        ("|", 13 | 7),
+        ("^", 13 ^ 7),
+        ("<<", 13 << 7),
+        (">>", 13 >> 7),
+    ],
+)
+def test_augassign_rhs_overwrites_lhs(get_contract, target, op, expected):
+    source = f"""
+struct S:
+    a: uint256
+    b: uint256
+
+x: uint256
+a: uint256[2]
+m: HashMap[uint256, uint256]
+s: S
+
+def write() -> uint256:
+    {target} = 2
+    return 7
+
+@external
+def entry() -> uint256:
+    {target} = 13
+    {target} {op}= self.write()
+    return {target}
+    """
+    c = get_contract(source)
+    assert c.entry() == expected
+
+
 def test_augassign_rhs_writes_lhs_static_array_oob(get_contract, tx_failed):
     source = """
 a: uint256[3]
