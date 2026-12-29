@@ -724,6 +724,21 @@ def type_supremum(*multitypes: List[VyperType], keep_wildcards: bool = False) ->
     return result
 
 
+def get_default_int_type(types_list: List[VyperType]) -> VyperType:
+    """
+    Select the default type from a non-empty list of candidate types.
+
+    For integer candidates, prefer `int256` (matching Vyper's documented
+    default for integer literals), falling back to `uint256` and otherwise
+    the widest candidate (preferring signed at equal width). For non-integer
+    candidates, return the last element to preserve existing `.pop()` behavior.
+    """
+    int_types = [t for t in types_list if isinstance(t, IntegerT)]
+    if len(int_types) == len(types_list):
+        return max(int_types, key=lambda t: (t.bits, t.is_signed))
+    return types_list[-1]
+
+
 def get_common_types(*nodes: vy_ast.VyperNode, filter_fn: Callable = None) -> List[VyperType]:
     # this function is a performance hotspot
     """

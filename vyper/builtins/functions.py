@@ -58,6 +58,7 @@ from vyper.exceptions import (
 from vyper.semantics.analysis.base import Modifiability, StateMutability
 from vyper.semantics.analysis.utils import (
     get_common_types,
+    get_default_int_type,
     get_exact_type_from_node,
     get_modifiability,
     get_possible_types_from_node,
@@ -225,11 +226,13 @@ class Convert(BuiltinFunctionT):
             # (note this is different from the ordering returned by `get_possible_types_from_node`)
             if not isinstance(target_type, IntegerT):
                 value_types = sorted(value_types, key=lambda v: (v.is_signed, v.bits), reverse=True)
+                value_type = value_types.pop()
             else:
                 # filter out the target type from list of possible types
                 value_types = [i for i in value_types if not i.is_equivalent_to(target_type)]
-
-        value_type = value_types.pop()
+                value_type = get_default_int_type(value_types)
+        else:
+            value_type = value_types.pop()
 
         # block conversions between same type
         if value_type.is_subtype_of(target_type):
@@ -783,8 +786,12 @@ class ECRecover(BuiltinFunctionT):
 
     def infer_arg_types(self, node, expected_return_typ=None):
         self._validate_arg_types(node)
-        v_t, r_t, s_t = [get_possible_types_from_node(arg).pop() for arg in node.args[1:]]
-        return [BYTES32_T, v_t, r_t, s_t]
+        inferred = []
+        for (_, allowed), arg in zip(self._inputs[1:], node.args[1:]):
+            possible_types = get_possible_types_from_node(arg)
+            candidates = [t for t in possible_types if t in allowed]
+            inferred.append(candidates[0] if candidates else possible_types.pop())
+        return [BYTES32_T, *inferred]
 
     @process_inputs
     def build_IR(self, expr, args, kwargs, context):
@@ -988,7 +995,7 @@ class AsWeiValue(BuiltinFunctionT):
     def infer_arg_types(self, node, expected_return_typ=None):
         self._validate_arg_types(node)
         # return a concrete type instead of abstract type
-        value_type = get_possible_types_from_node(node.args[0]).pop()
+        value_type = get_default_int_type(get_possible_types_from_node(node.args[0]))
         unit_type = get_possible_types_from_node(node.args[1]).pop()
         return [value_type, unit_type]
 
@@ -1980,7 +1987,7 @@ class _UnsafeMath(BuiltinFunctionT):
         if not types_list:
             raise TypeMismatch(f"unsafe_{self.op} called on dislike types", node)
 
-        type_ = types_list.pop()
+        type_ = get_default_int_type(types_list)
         return [type_, type_]
 
     @process_inputs
@@ -2127,7 +2134,9 @@ class Uint2Str(BuiltinFunctionT):
 
     def infer_arg_types(self, node, expected_return_typ=None):
         self._validate_arg_types(node)
-        input_type = get_possible_types_from_node(node.args[0]).pop()
+        possible_types = get_possible_types_from_node(node.args[0])
+        unsigned_types = [t for t in possible_types if isinstance(t, IntegerT) and not t.is_signed]
+        input_type = max(unsigned_types, key=lambda t: t.bits)
         return [input_type]
 
     @process_inputs
