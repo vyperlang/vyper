@@ -252,3 +252,11 @@ def test_no_hint_for_correct_keyword(bad_code):
         compile_code(bad_code)
 
     assert e.value.hint is None
+
+
+def test_keyword_as_name_complex_code():
+    # looking for a hint must not hide the syntax error, even if python
+    # hits its recursion limit in the rest of the code
+    bad_code = "def log():\n    pass\nx = " + "+".join(["1"] * 10000)
+    with pytest.raises(SyntaxException):
+        compile_code(bad_code)

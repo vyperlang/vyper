@@ -439,5 +439,9 @@ class PreParser:
             # there can be another error further down
             if e.lineno is None or e.lineno <= lineno:
                 return None
+        except (RecursionError, MemoryError):
+            # the rest of the code is too complex for python to parse.
+            # the original error is still valid, so report it without a hint
+            return None
 
         return _KEYWORDS_BY_TYPE[vyper_type]
