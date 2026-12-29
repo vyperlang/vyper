@@ -1,5 +1,8 @@
 import pytest
 
+from vyper.compiler import compile_code
+from vyper.exceptions import TypeMismatch
+
 
 def test_unsafe_add_subscript_index_literal_only(get_contract):
     # GH 5473: unsafe_add(255, 1) wrapped as uint8 to 0 instead of using int256.
@@ -143,3 +146,50 @@ def wrap(x: {typ}) -> {typ}:
     """
     c = get_contract(code)
     assert c.wrap(val) == expected
+
+
+def test_convert_to_int256_preserves_signed_inference(get_contract):
+    # Filtering out int256 must not fall back to unsigned uint256 arithmetic.
+    code = """
+@external
+def sub_to_int256(c: bool) -> int256:
+    return convert((1 if c else 2) - 3, int256)
+    """
+    c = get_contract(code)
+    assert c.sub_to_int256(True) == -2
+    assert c.sub_to_int256(False) == -1
+
+
+def test_uint2str_folded_preserves_result_bound(get_contract):
+    code = """
+FOO: constant(uint256) = 3
+
+@external
+def from_lit_str3() -> String[3]:
+    return uint2str(1)
+
+@external
+def from_lit_str1() -> String[1]:
+    return uint2str(1)
+
+@external
+def from_expr_str3() -> String[3]:
+    return uint2str(1 + 2)
+
+@external
+def from_const_str3() -> String[3]:
+    return uint2str(FOO)
+    """
+    c = get_contract(code)
+    assert c.from_lit_str3() == "1"
+    assert c.from_lit_str1() == "1"
+    assert c.from_expr_str3() == "3"
+    assert c.from_const_str3() == "3"
+
+    too_small = """
+@external
+def foo() -> String[3]:
+    return uint2str(1000)
+    """
+    with pytest.raises(TypeMismatch, match=r"String\[4\], expected String\[3\]"):
+        compile_code(too_small)

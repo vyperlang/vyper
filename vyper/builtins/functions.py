@@ -229,8 +229,14 @@ class Convert(BuiltinFunctionT):
                 value_type = value_types.pop()
             else:
                 # filter out the target type from list of possible types
-                value_types = [i for i in value_types if not i.is_equivalent_to(target_type)]
-                value_type = get_default_int_type(value_types)
+                filtered = [i for i in value_types if not i.is_equivalent_to(target_type)]
+                if target_type.is_signed:
+                    # avoid dropping the widest signed candidate (int256) and
+                    # falling back to unsigned arithmetic (uint256)
+                    signed_types = [i for i in filtered if i.is_signed]
+                    if signed_types:
+                        filtered = signed_types
+                value_type = get_default_int_type(filtered)
         else:
             value_type = value_types.pop()
 
@@ -2116,9 +2122,13 @@ class Uint2Str(BuiltinFunctionT):
 
     def fetch_call_return(self, node):
         arg_t = self.infer_arg_types(node)[0]
-        bits = arg_t.bits
-        len_needed = math.ceil(bits * math.log(2) / math.log(10))
-        return StringT(len_needed)
+        try:
+            folded = node.get_folded_value()
+        except UnfoldableNode:
+            bits = arg_t.bits
+            len_needed = math.ceil(bits * math.log(2) / math.log(10))
+            return StringT(len_needed)
+        return StringT.from_literal(folded)
 
     def _try_fold(self, node):
         validate_call_args(node, 1)
