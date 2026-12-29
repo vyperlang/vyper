@@ -12,6 +12,7 @@ from typing import Optional
 
 from vyper import ast as vy_ast
 from vyper.codegen_shared.abi_utils import calculate_type_for_external_return
+from vyper.codegen_shared.augassign import indexes_into_dynarray
 from vyper.codegen_shared.layout import has_length_word, punnable
 from vyper.codegen_shared.writeable_calls import contains_writeable_call
 from vyper.codegen_venom.abi import (
@@ -356,18 +357,21 @@ class Stmt:
 
         # GHSA-4w26-8p97-f4jp: the target is computed and bounds-checked
         # before the RHS. Reject an RHS which could invalidate a complex
-        # variable used to derive that target.
-        rhs_writes = {access.variable for access in get_expr_writes(right_node)}
-        for var in get_referenced_variables(target):
-            if var.typ._is_prim_word:
-                continue
-            if var in rhs_writes or (
-                var.is_state_variable() and contains_writeable_call(right_node)
-            ):
-                # NOTE: should this be unreachable maybe it should be concrete error
-                # since it is exercised in
-                # tests/functional/codegen/features/testassignment.py:test_augassign_oob
-                raise CodegenPanic("unreachable")
+        # variable used to derive that target. Only the length of a dynamic
+        # array can change after the check, the location of any other target
+        # is fixed.
+        if indexes_into_dynarray(target):
+            rhs_writes = {access.variable for access in get_expr_writes(right_node)}
+            for var in get_referenced_variables(target):
+                if var.typ._is_prim_word:
+                    continue
+                if var in rhs_writes or (
+                    var.is_state_variable() and contains_writeable_call(right_node)
+                ):
+                    # NOTE: should this be unreachable maybe it should be concrete error
+                    # since it is exercised in
+                    # tests/functional/codegen/features/testassignment.py:test_augassign_oob
+                    raise CodegenPanic("unreachable")
 
         # Get target pointer (with location info)
         dst_ptr = self._get_target_ptr(target)
