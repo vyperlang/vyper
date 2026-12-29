@@ -405,7 +405,7 @@ Some restrictions:
 
 * You cannot iterate over a multi-dimensional array.  ``i`` must always be a base type.
 * You cannot modify a value in an array while it is being iterated, or call to a function that might modify the array being iterated.
-* If a call in the loop body modifies a storage or transient ``DynArray`` being iterated (an external call that re-enters the contract, a module's ``__init__``, or the override of an ``@abstract`` function), the loop stops at the array's current length, and never iterates past the length it had when the loop started.
+* If a call in the loop body modifies a storage or transient ``DynArray`` being iterated (an external call that re-enters the contract, a module's ``__init__``, or the override of an ``@abstract`` function), the loop stops at that array's current length, and never iterates past the length it had when the loop started. The compiler computes the iterated array's storage or transient location once when entering the loop and only re-reads that array's own length on each iteration; it does not re-check enclosing arrays (for example, ``self.a = []`` while iterating over ``self.a[0]`` only changes the outer array's length). Use ``@nonreentrant`` to prevent re-entrant calls from modifying enclosing arrays mid-loop.
 
 Range Iteration
 ---------------
