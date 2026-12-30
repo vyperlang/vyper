@@ -220,18 +220,22 @@ def test_no_merge_with_phi_nodes():
 
 
 def test_tail_merge_preserves_distinct_error_msg():
+    from vyper.venom.analysis import IRAnalysesCache
+    from vyper.venom.basicblock import IRBasicBlock, IRLabel, IRLiteral
+    from vyper.venom.context import IRContext
+
     ctx = IRContext()
     fn = ctx.create_function("foo")
     cond = fn.entry.append_instruction("sload", IRLiteral(0))
-    b1 = IRBasicBlock("b1", fn)
-    b2 = IRBasicBlock("b2", fn)
+    b1 = IRBasicBlock(IRLabel("b1"), fn)
+    b2 = IRBasicBlock(IRLabel("b2"), fn)
     fn.entry.append_instruction("jnz", cond, b1.label, b2.label)
     b1.append_instruction("revert", IRLiteral(0), IRLiteral(0), error_msg="first error")
     b2.append_instruction("revert", IRLiteral(0), IRLiteral(0), error_msg="second error")
     fn.append_basic_block(b1)
     fn.append_basic_block(b2)
 
-    TailMergePass(ctx, fn).run_pass()
+    TailMergePass(IRAnalysesCache(fn), fn).run_pass()
 
     labels = {bb.label.value for bb in fn.get_basic_blocks()}
     assert "b1" in labels and "b2" in labels
