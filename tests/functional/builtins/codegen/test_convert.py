@@ -1010,3 +1010,38 @@ def foo() -> bool:
     """
     c = get_contract(code)
     assert c.foo() is False
+
+
+@pytest.mark.parametrize(
+    "in_typ,out_typ",
+    [
+        ("Bytes[32]", "uint256"),
+        ("Bytes[32]", "int256"),
+        ("Bytes[16]", "int128"),
+        ("Bytes[1]", "uint8"),
+        ("Bytes[32]", "decimal"),
+        ("Bytes[20]", "address"),
+        ("Bytes[32]", "bool"),
+        ("String[32]", "bool"),
+        ("Bytes[32]", "bytes32"),
+        ("Bytes[4]", "bytes4"),
+    ],
+)
+def test_convert_empty_bytestring(get_contract, in_typ, out_typ):
+    # GH 4136: `empty()` of a bytestring has no location, so it has to be
+    # copied to memory before its length and data can be read
+    code = f"""
+@external
+def foo() -> {out_typ}:
+    return convert(empty({in_typ}), {out_typ})
+    """
+    c = get_contract(code)
+    if out_typ == "bool":
+        expected = False
+    elif out_typ == "address":
+        expected = "0x" + "00" * 20
+    elif out_typ.startswith("bytes"):
+        expected = b"\x00" * int(out_typ[5:])
+    else:
+        expected = 0
+    assert c.foo() == expected
