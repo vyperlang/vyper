@@ -106,6 +106,9 @@ class MemoryLocation:
         if self.alloca != other.alloca:
             return False
 
+        if self.alloca is not None and self.alloca.is_dynamic:
+            return False
+
         # Both are known
         assert self.offset is not None and self.size is not None
         assert other.offset is not None and other.size is not None
