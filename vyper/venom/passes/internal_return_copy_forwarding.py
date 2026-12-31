@@ -4,7 +4,7 @@ import vyper.evm.address_space as addr_space
 from vyper.venom.basicblock import IRInstruction, IROperand, IRVariable
 from vyper.venom.call_layout import InvokeLayout
 from vyper.venom.effects import EMPTY, Effects
-from vyper.venom.memory_location import MemoryLocation
+from vyper.venom.memory_location import MemoryLocation, memory_read_ops, memory_write_ops
 from vyper.venom.passes.invoke_copy_forwarding_common import InvokeCopyForwardingBase
 
 
@@ -74,6 +74,8 @@ class InternalReturnCopyForwardingPass(InvokeCopyForwardingBase):
             if use.parent is not copy_inst.parent:
                 return False
             if not self._is_after(copy_inst, use):
+                return False
+            if pos not in (memory_read_ops(use).ofst_index, memory_write_ops(use).ofst_index):
                 return False
             rewrite_insts.add(use)
 

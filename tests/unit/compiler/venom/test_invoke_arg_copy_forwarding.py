@@ -1,4 +1,7 @@
+import pytest
+
 from tests.venom_utils import parse_venom, run_ssa
+from vyper.evm.address_space import MEMORY
 from vyper.venom.analysis import BasePtrAnalysis, IRAnalysesCache
 from vyper.venom.basicblock import IRLabel, IRVariable
 from vyper.venom.passes import (
@@ -880,7 +883,62 @@ def test_internal_return_forwarding_keeps_copy_into_multiply_assigned_destinatio
     assert mload.operands[0] == IRVariable("%x")
 
 
-def test_internal_return_forwarding_invalidates_base_ptr_analysis():
+@pytest.mark.parametrize(
+    "use, forwards",
+    [
+        pytest.param("mstore %dst, 9", True, id="address"),
+        pytest.param("%offset = add %dst, 32", False, id="arithmetic"),
+        pytest.param("mstore %dst, %dst", False, id="stored-value"),
+        pytest.param("invoke @consumer, %dst", False, id="invoke-argument"),
+    ],
+)
+def test_internal_return_forwarding_checks_operand_positions(use: str, forwards: bool):
+    ctx = parse_venom(f"""
+    function caller {{
+    caller:
+        %src = alloca 32
+        %dst = alloca 32
+        invoke @producer, %src
+        mcopy %dst, %src, 32
+        {use}
+        %v = mload %dst
+        sink %v
+    }}
+
+    function producer {{
+    producer:
+        %retbuf = param
+        %retpc = param
+        mstore %retbuf, 7
+        ret %retpc
+    }}
+
+    function consumer {{
+    consumer:
+        %arg = param
+        %retpc = param
+        mload %arg
+        ret %retpc
+    }}
+    """)
+    caller = ctx.get_function(IRLabel("caller"))
+    ctx.get_function(IRLabel("producer"))._has_memory_return_buffer_param = True
+    analyses = IRAnalysesCache(caller)
+    before = analyses.request_analysis(BasePtrAnalysis)
+
+    InternalReturnCopyForwardingPass(analyses, caller).run_pass()
+
+    insts = [inst for bb in caller.get_basic_blocks() for inst in bb.instructions]
+    assert any(inst.opcode == "mcopy" for inst in insts) == (not forwards)
+    expected_ptr = IRVariable("%src" if forwards else "%dst")
+    load = next(inst for inst in insts if inst.opcode == "mload")
+    assert load.operands[0] == expected_ptr
+    after = analyses.request_analysis(BasePtrAnalysis)
+    assert (after is not before) == forwards
+    assert after.get_read_location(load, MEMORY).alloca.inst.output == expected_ptr
+
+
+def test_internal_return_forwarding_keeps_base_ptr_analysis_when_copy_is_kept():
     src = """
     function caller {
     caller:
@@ -913,5 +971,5 @@ def test_internal_return_forwarding_invalidates_base_ptr_analysis():
     InternalReturnCopyForwardingPass(analyses, caller).run_pass()
 
     fresh = analyses.request_analysis(BasePtrAnalysis)
-    assert fresh is not stale
-    assert fresh.ptr_from_op(IRVariable("%p")).base_alloca.inst.output == IRVariable("%src")
+    assert fresh is stale
+    assert fresh.ptr_from_op(IRVariable("%p")).base_alloca.inst.output == IRVariable("%dst")
