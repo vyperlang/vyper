@@ -192,6 +192,12 @@ class _TypeSynthesizer(VyperNodeVisitorBase[list[VyperType]]):
             # x in y
             if any(isinstance(t, FlagT) for t in left):
                 types_list = type_supremum(left, right)
+                if not types_list and any(isinstance(t, (DArrayT, SArrayT)) for t in right):
+                    raise TypeMismatch(
+                        "Cannot perform membership comparison between a flag and an array",
+                        node,
+                        hint="combine the members with `|` instead, e.g. `x in (A.a | A.b)`",
+                    )
                 _validate_op(node, types_list, "validate_comparator")
                 return [BoolT()]
 

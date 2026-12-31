@@ -202,3 +202,44 @@ def run() -> F:
 @pytest.mark.parametrize("good_code", valid_list)
 def test_flag_success(good_code):
     assert compiler.compile_code(good_code) is not None
+
+
+@pytest.mark.parametrize("op", ["in", "not in"])
+@pytest.mark.parametrize("haystack", ["self.d", "[A.a, A.b]"])
+def test_flag_membership_in_array(op, haystack):
+    code = f"""
+flag A:
+    a
+    b
+    c
+
+d: DynArray[A, 3]
+
+@external
+def foo() -> bool:
+    return A.a {op} {haystack}
+    """
+    with pytest.raises(TypeMismatch) as excinfo:
+        compiler.compile_code(code)
+    msg = "Cannot perform membership comparison between a flag and an array"
+    assert excinfo.value.message == msg
+    assert excinfo.value.hint == "combine the members with `|` instead, e.g. `x in (A.a | A.b)`"
+
+
+def test_flag_membership_in_other_flag():
+    code = """
+flag A:
+    a
+    b
+
+flag B:
+    a
+    b
+
+@external
+def foo() -> bool:
+    return A.a in (B.a | B.b)
+    """
+    with pytest.raises(TypeMismatch) as excinfo:
+        compiler.compile_code(code)
+    assert excinfo.value.message == "Cannot perform membership between dislike types"
