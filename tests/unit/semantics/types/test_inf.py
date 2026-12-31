@@ -1,4 +1,6 @@
+import copy
 import json
+import pickle
 
 import pytest
 
@@ -25,8 +27,6 @@ from vyper.semantics.types import (
 )
 from vyper.semantics.types.infinity import (
     WILDCARD,
-    Inf,
-    Wildcard,
     is_runtime_sizable_return_type,
     is_runtime_sizable_type,
     is_supported_unbounded_tuple_type,
@@ -36,7 +36,8 @@ from vyper.semantics.types.utils import type_from_annotation
 
 
 def test_inf_singleton():
-    assert INF is Inf.INF
+    assert pickle.loads(pickle.dumps(INF)) is INF
+    assert copy.deepcopy(INF) is INF
 
 
 def test_inf_repr():
@@ -134,7 +135,8 @@ def test_runtime_sizable_predicates():
 
 
 def test_wildcard_singleton():
-    assert WILDCARD is Wildcard.WILDCARD
+    assert pickle.loads(pickle.dumps(WILDCARD)) is WILDCARD
+    assert copy.deepcopy(WILDCARD) is WILDCARD
 
 
 def test_wildcard_repr():

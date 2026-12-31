@@ -1,6 +1,7 @@
 from collections import namedtuple
 
 import pytest
+from typing_extensions import sentinel
 
 from vyper.compiler import compile_code
 from vyper.compiler.output import _compress_source_map
@@ -249,12 +250,12 @@ def get(v: address) -> uint256:
     binop = module.get_descendants(BinOp, filters={"node_source_code": "10 ** d"})[0]
 
     # ensures field exists on both
-    sentinel1 = object()
-    sentinel2 = object()
+    MISSING_1 = sentinel("MISSING_1")
+    MISSING_2 = sentinel("MISSING_2")
 
     # `op` (Pow) inherits its coordinates from the parent BinOp, so they must match.
     for field_name in ("lineno", "col_offset", "end_lineno", "end_col_offset"):
-        assert getattr(binop.op, field_name, sentinel1) == getattr(binop, field_name, sentinel2)
+        assert getattr(binop.op, field_name, MISSING_1) == getattr(binop, field_name, MISSING_2)
 
 
 def _construct_node_id_map(ast_struct):

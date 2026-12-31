@@ -330,8 +330,8 @@ class IntegerT(NumericT):
 
         return (  # noqa: E721
             self.__class__ == other.__class__
-            and self.is_signed == other.is_signed  # type: ignore
-            and self.bits == other.bits  # type: ignore
+            and self.is_signed == other.is_signed
+            and self.bits == other.bits
         )
 
 
