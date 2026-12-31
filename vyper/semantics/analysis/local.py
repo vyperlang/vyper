@@ -27,6 +27,7 @@ from vyper.exceptions import (
 
 # TODO consolidate some of these imports
 from vyper.semantics.analysis.base import (
+    SUBSCRIPT_ACCESS,
     Modifiability,
     ModuleInfo,
     ModuleOwnership,
@@ -76,7 +77,6 @@ from vyper.semantics.types.function import (
 from vyper.semantics.types.infinity import (
     INF,
     WILDCARD,
-    Inf,
     LengthUpperBound,
     is_runtime_sizable_return_type,
     is_runtime_sizable_type,
@@ -288,7 +288,7 @@ def _validate_pure_access(node: vy_ast.Attribute | vy_ast.Name, typ: VyperType) 
 # `module.foo` will return `VarAccess(<module.foo>, ())`
 # `self.my_struct.x.y` will return `VarAccess(<self.my_struct>, ('x', 'y'))`
 def _get_variable_access(node: vy_ast.ExprNode) -> Optional[VarAccess]:
-    path: list[str | object] = []
+    path: list[str | SUBSCRIPT_ACCESS] = []
     info = get_expr_info(node)
 
     while info.var_info is None:
@@ -299,7 +299,7 @@ def _get_variable_access(node: vy_ast.ExprNode) -> Optional[VarAccess]:
         if isinstance(node, vy_ast.Subscript):
             # Subscript is an analysis barrier
             # we cannot analyse if `x.y[ix1].z` overlaps with `x.y[ix2].z`.
-            path.append(VarAccess.SUBSCRIPT_ACCESS)
+            path.append(SUBSCRIPT_ACCESS)
 
         if (attr := info.attr) is not None:
             path.append(attr)
@@ -995,10 +995,10 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
         `pos` is only used for location information in error messages (if present)
         """
 
-        def interpolate_length(min_l: LengthUpperBound, max_l: LengthUpperBound) -> int | Inf:
-            if min_l != WILDCARD:
+        def interpolate_length(min_l: LengthUpperBound, max_l: LengthUpperBound) -> int | INF:
+            if min_l is not WILDCARD:
                 return min_l
-            elif max_l != WILDCARD:
+            elif max_l is not WILDCARD:
                 return max_l
             else:
                 return INF

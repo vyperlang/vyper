@@ -1,7 +1,9 @@
 import enum
 from dataclasses import dataclass, field, fields
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
+
+from typing_extensions import sentinel
 
 from vyper import ast as vy_ast
 from vyper.compiler.input_bundle import CompilerInput
@@ -260,13 +262,14 @@ class VarInfo:
         return res
 
 
+# A sentinel indicating a subscript access in a `VarAccess` path
+SUBSCRIPT_ACCESS = sentinel("SUBSCRIPT_ACCESS")
+
+
 @dataclass(frozen=True)
 class VarAccess:
     variable: VarInfo
-    path: tuple[str | object, ...]
-
-    # A sentinel indicating a subscript access
-    SUBSCRIPT_ACCESS: ClassVar[Any] = object()
+    path: tuple[str | SUBSCRIPT_ACCESS, ...]
 
     # custom __reduce__ and _produce implementations to work around
     # a pickle bug.
@@ -283,7 +286,7 @@ class VarAccess:
     def attrs(self):
         ret = []
         for s in self.path:
-            if s is self.SUBSCRIPT_ACCESS:
+            if s is SUBSCRIPT_ACCESS:
                 break
             ret.append(s)
         return tuple(ret)
@@ -301,7 +304,7 @@ class VarAccess:
 
         # map SUBSCRIPT_ACCESS to `"$subscript_access"` (which is an identifier
         # which can't be constructed by the user)
-        path = ["$subscript_access" if s is self.SUBSCRIPT_ACCESS else s for s in self.path]
+        path = ["$subscript_access" if s is SUBSCRIPT_ACCESS else s for s in self.path]
         if isinstance(var.decl_node, vy_ast.arg):
             varname = var.decl_node.arg
         else:

@@ -37,7 +37,7 @@ from vyper.venom.basicblock import (
     IRVariable,
 )
 from vyper.venom.context import IRContext, IRFunction
-from vyper.venom.stack_model import StackModel
+from vyper.venom.stack_model import NOT_IN_STACK, StackModel
 from vyper.venom.stack_safety import StackCleanupSafety
 from vyper.venom.stack_spiller import StackSpiller
 
@@ -249,11 +249,16 @@ class VenomCompiler:
                 assert isinstance(op, IRVariable)
                 self.spiller.restore_spilled_operand(assembly, stack, spilled, op, dry_run=dry_run)
 
+        def in_stack_depth(op: IROperand) -> int:
+            depth = stack.get_depth(op)
+            assert depth is not NOT_IN_STACK
+            return depth
+
         depth_order = stack_ops.copy()
-        depth_order.sort(key=lambda x: stack.get_depth(x))
+        depth_order.sort(key=in_stack_depth)
 
         for op in depth_order:
-            depth = stack.get_depth(op)
+            depth = in_stack_depth(op)
             if depth < -16:
                 # Try to selectively spill items to bring target within SWAP16
                 # range. If this fails, swap() handles it via bulk spill/restore.
@@ -264,8 +269,7 @@ class VenomCompiler:
         for i, op in enumerate(stack_ops):
             final_stack_depth = -(len(stack_ops) - i - 1)
 
-            depth = stack.get_depth(op)
-            assert depth != StackModel.NOT_IN_STACK
+            depth = in_stack_depth(op)
             if depth == final_stack_depth:
                 continue
 
@@ -302,10 +306,11 @@ class VenomCompiler:
             if candidate_depth is None:
                 return
             self.spiller.spill_operand(assembly, stack, spilled, candidate_depth, dry_run)
-            depth = stack.get_depth(target_op)
+            new_depth = stack.get_depth(target_op)
             # target_op is in stack_ops which is excluded from spill candidates,
             # so it should never be spilled
-            assert depth != StackModel.NOT_IN_STACK
+            assert new_depth is not NOT_IN_STACK
+            depth = new_depth
 
     def _select_spill_candidate(
         self, stack: StackModel, stack_ops: list[IROperand], target_depth: int
@@ -392,6 +397,7 @@ class VenomCompiler:
 
             if op in next_liveness:
                 depth = stack.get_depth(op)
+                assert depth is not NOT_IN_STACK
                 if depth < -15:
                     # out of DUP16 reach. spill values above `op` until their
                     # next use: dup() would spill and reload them around this
@@ -474,7 +480,7 @@ class VenomCompiler:
             )
 
     def popmany(self, asm, to_pop: Iterable[IRVariable], stack):
-        to_pop = [var for var in to_pop if stack.get_depth(var) is not StackModel.NOT_IN_STACK]
+        to_pop = [var for var in to_pop if stack.get_depth(var) is not NOT_IN_STACK]
         if len(to_pop) == 0:
             return
 
@@ -635,16 +641,12 @@ class VenomCompiler:
                 to_pop.append(item)
         to_pop.extend(list(layout.difference(inputs)))
         self._assert_dead_stack_prefix(stack)
-        physical_to_pop = [
-            var for var in to_pop if stack.get_depth(var) is not StackModel.NOT_IN_STACK
-        ]
+        physical_to_pop = [var for var in to_pop if stack.get_depth(var) is not NOT_IN_STACK]
         if len(physical_to_pop) == 0:
             return stack_height_bound
 
         live_depths = [
-            depth
-            for var in inputs
-            if (depth := stack.get_depth(var)) is not StackModel.NOT_IN_STACK
+            depth for var in inputs if (depth := stack.get_depth(var)) is not NOT_IN_STACK
         ]
         deepest_live_depth = min(live_depths) if len(live_depths) > 0 else None
 
@@ -655,7 +657,7 @@ class VenomCompiler:
         retainable = []
         for var in physical_to_pop:
             depth = stack.get_depth(var)
-            assert depth is not StackModel.NOT_IN_STACK
+            assert depth is not NOT_IN_STACK
             if deepest_live_depth is None or depth < deepest_live_depth:
                 retainable.append(var)
 
@@ -686,7 +688,7 @@ class VenomCompiler:
         # mistake retained junk for an incoming value.
         for var in retainable:
             depth = stack.get_depth(var)
-            assert depth is not StackModel.NOT_IN_STACK
+            assert depth is not NOT_IN_STACK
             stack.poke(depth, _DeadStackItem())
 
         self._assert_dead_stack_prefix(stack)
@@ -731,6 +733,7 @@ class VenomCompiler:
             ret = inst.output
             phis = list(inst.get_input_variables())
             depth = stack.get_phi_depth(phis)
+            assert depth is not NOT_IN_STACK
             # collapse the arguments to the phi node in the stack.
             # example, for `%56 = %label1 %13 %label2 %14`, we will
             # find an instance of %13 *or* %14 in the stack and replace it with %56.
@@ -964,7 +967,7 @@ class VenomCompiler:
             current_top_out = inst_outputs[-1]
             if not self.dfg.are_equivalent(current_top_out, next_scheduled):
                 depth = stack.get_depth(next_scheduled)
-                if depth is not StackModel.NOT_IN_STACK:
+                if depth is not NOT_IN_STACK:
                     cost = self.spiller.swap(assembly, stack, depth)
 
         if DEBUG_SHOW_COST and cost != 0:
@@ -979,10 +982,10 @@ class VenomCompiler:
 
     def swap_op(self, assembly, stack, op):
         depth = stack.get_depth(op)
-        assert depth is not StackModel.NOT_IN_STACK, f"Cannot swap non-existent operand {op}"
+        assert depth is not NOT_IN_STACK, f"Cannot swap non-existent operand {op}"
         return self.spiller.swap(assembly, stack, depth)
 
     def dup_op(self, assembly, stack, op):
         depth = stack.get_depth(op)
-        assert depth is not StackModel.NOT_IN_STACK, f"Cannot dup non-existent operand {op}"
+        assert depth is not NOT_IN_STACK, f"Cannot dup non-existent operand {op}"
         self.spiller.dup(assembly, stack, depth)

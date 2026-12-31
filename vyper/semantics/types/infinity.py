@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import enum
 from typing import TYPE_CHECKING, TypeAlias, TypeGuard
+
+from typing_extensions import sentinel
 
 if TYPE_CHECKING:
     from vyper.semantics.types.base import VyperType
@@ -13,36 +14,13 @@ if TYPE_CHECKING:
 # their types.
 
 
-class Inf(enum.Enum):
-    """Singleton representing unbounded length."""
+# unbounded length
+INF = sentinel("INF")
 
-    INF = "INF"
+# wildcard length (matches any length)
+WILDCARD = sentinel("WILDCARD", repr="...")
 
-    def __repr__(self):
-        return "INF"
-
-    def __str__(self):
-        return "INF"
-
-
-INF = Inf.INF
-
-
-class Wildcard(enum.Enum):
-    """Singleton representing a wildcard length (matches any length)."""
-
-    WILDCARD = "..."
-
-    def __repr__(self):
-        return "..."
-
-    def __str__(self):
-        return "..."
-
-
-WILDCARD = Wildcard.WILDCARD
-
-LengthUpperBound: TypeAlias = int | Inf | Wildcard
+LengthUpperBound: TypeAlias = int | INF | WILDCARD
 
 
 def is_bounded_length(_lengthval: LengthUpperBound) -> TypeGuard[int]:
