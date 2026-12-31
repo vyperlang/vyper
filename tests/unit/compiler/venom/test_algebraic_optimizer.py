@@ -370,7 +370,9 @@ def test_offsets():
         %1 = add @main, 0
         %2 = add 0, @main
         %3 = add %par, @main
-        sink %1, %2, %3
+        %4 = add @main, 0x5fff
+        %5 = add @main, 0x6000
+        sink %1, %2, %3, %4, %5
     """
 
     post = """
@@ -383,7 +385,12 @@ def test_offsets():
         ; the parser does not see the label as literal)
         %2 = assign @main
         %3 = add %par, @main
-        sink %1, %2, %3
+
+        ; folded only below the immutables cap: `offset` is a fixed
+        ; two-byte push of label + literal
+        %4 = offset @main, 0x5fff
+        %5 = add 0x6000, @main
+        sink %1, %2, %3, %4, %5
     """
 
     _check_pre_post(pre, post)
