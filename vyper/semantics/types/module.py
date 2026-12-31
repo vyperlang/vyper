@@ -110,40 +110,32 @@ class InterfaceT(_UserType):
         return {}
 
     def validate_implements(
-        self, node: vy_ast.ImplementsDecl, functions: dict[ContractFunctionT, vy_ast.VyperNode]
+        self,
+        node: vy_ast.Name | vy_ast.Attribute,
+        functions: dict[ContractFunctionT, vy_ast.VyperNode],
     ) -> None:
         # only external functions can implement interfaces
-        fns_by_name = {fn_t.name: fn_t for fn_t in functions.keys()}
-
+        fns_by_name = {fn_t.name: fn_t for fn_t in functions}
         unimplemented = []
 
-        def _is_function_implemented(fn_name, fn_type):
-            if fn_name not in fns_by_name:
-                return False
-
-            to_compare = fns_by_name[fn_name]
-            assert to_compare.is_external
-            assert isinstance(to_compare, ContractFunctionT)
-            assert isinstance(fn_type, ContractFunctionT)
-
-            return to_compare.implements(fn_type)
-
-        # check for missing functions
         for name, type_ in self.functions.items():
             if not isinstance(type_, ContractFunctionT):
                 # ex. address
                 continue
 
-            if not _is_function_implemented(name, type_):
-                unimplemented.append(type_._pp_signature)
+            implementation = fns_by_name.get(name)
+            if implementation is not None:
+                reason = implementation.implementation_mismatch(type_)
+            else:
+                reason = "missing external function"
 
-        if len(unimplemented) > 0:
-            # TODO: improve the error message for cases where the
-            # mismatch is small (like mutability, or just one argument
-            # is off, etc).
-            missing_str = ", ".join(sorted(unimplemented))
+            if reason is not None:
+                unimplemented.append(f"  {node.node_source_code}.{type_._pp_signature}: {reason}")
+
+        if unimplemented:
+            details = "\n".join(sorted(unimplemented))
             raise InterfaceViolation(
-                f"Contract does not implement all interface functions: {missing_str}", node
+                f"Contract does not implement all interface functions:\n{details}", node
             )
 
     def to_toplevel_abi_dict(self) -> list[dict]:

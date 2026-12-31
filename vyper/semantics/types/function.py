@@ -659,14 +659,8 @@ class ContractFunctionT(VyperType):
     def _iface_sig(self) -> Tuple[Tuple, Optional[VyperType]]:
         return tuple(self.argument_types), self.return_type
 
-    def implements(self, other: "ContractFunctionT") -> bool:
-        """
-        Checks if this function implements the signature of another
-        function.
-
-        Used when determining if an interface has been implemented. This method
-        should not be directly implemented by any inherited classes.
-        """
+    def implementation_mismatch(self, other: "ContractFunctionT") -> Optional[str]:
+        """Return the first reason this function does not implement the interface method."""
         if not self.is_external:  # pragma: nocover
             raise CompilerPanic("unreachable!")
 
@@ -676,22 +670,30 @@ class ContractFunctionT(VyperType):
         other_arguments, other_return_t = other._iface_sig
 
         if len(arguments) != len(other_arguments):
-            return False
-        for atyp, btyp in zip(arguments, other_arguments):
-            # argument checking is contravariant
-            if not btyp.is_subtype_of(atyp):
-                return False
+            return f"argument count is {len(arguments)}, expected {len(other_arguments)}"
 
-        if (return_t is None) != (other_return_t is None):
-            return False
+        for i, (actual, expected) in enumerate(zip(arguments, other_arguments), start=1):
+            # argument checking is contravariant
+            if not expected.is_subtype_of(actual):
+                return f"argument {i} has type {actual}, expected {expected}"
+
+        if return_t is None and other_return_t is not None:
+            return f"missing return value, expected {other_return_t}"
 
         # return type checking is covariant
         if return_t is not None:
-            assert other_return_t is not None  # help mypy
+            if other_return_t is None:
+                return f"unexpected return type {return_t}"
             if not return_t.is_subtype_of(other_return_t):
-                return False
+                return f"return type is {return_t}, expected {other_return_t}"
 
-        return self.mutability == other.mutability
+        if self.mutability != other.mutability:
+            msg = f"mutability is {self.mutability}, expected {other.mutability}"
+            if isinstance(self.ast_def, vy_ast.FunctionDef):
+                msg += f" (hint: use @{other.mutability})"
+            return msg
+
+        return None
 
     @cached_property
     def default_values(self) -> dict[str, vy_ast.VyperNode]:
