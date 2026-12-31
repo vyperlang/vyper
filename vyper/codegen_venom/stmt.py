@@ -355,19 +355,21 @@ class Stmt:
             raise TypeCheckFailure("AugAssign only valid for primitive types")
 
         # GHSA-4w26-8p97-f4jp: the target is computed and bounds-checked
-        # before the RHS. Reject an RHS which could invalidate a complex
-        # variable used to derive that target.
-        rhs_writes = {access.variable for access in get_expr_writes(right_node)}
-        for var in get_referenced_variables(target):
-            if var.typ._is_prim_word:
-                continue
-            if var in rhs_writes or (
-                var.is_state_variable() and contains_writeable_call(right_node)
-            ):
-                # NOTE: should this be unreachable maybe it should be concrete error
-                # since it is exercised in
-                # tests/functional/codegen/features/testassignment.py:test_augassign_oob
-                raise CodegenPanic("unreachable")
+        # before the RHS. Only a DynArray subscript can move under it, since its
+        # length can change; HashMap, struct and static-array elements cannot.
+        indexes_dynarray = any(
+            isinstance(subscript.value._metadata.get("type"), DArrayT)
+            for subscript in target.get_descendants(vy_ast.Subscript, include_self=True)
+        )
+        if indexes_dynarray:
+            rhs_writes = {access.variable for access in get_expr_writes(right_node)}
+            for var in get_referenced_variables(target):
+                if var.typ._is_prim_word:
+                    continue
+                if var in rhs_writes or (
+                    var.is_state_variable() and contains_writeable_call(right_node)
+                ):
+                    raise CodegenPanic("unreachable")
 
         # Get target pointer (with location info)
         dst_ptr = self._get_target_ptr(target)

@@ -343,17 +343,29 @@ class Stmt:
             # single word load/stores are atomic.
             raise TypeCheckFailure("unreachable")
 
-        for var in target.referenced_variables:
-            if var.typ._is_prim_word:
-                continue
-            # oob - GHSA-4w26-8p97-f4jp
-            if var in right.variable_writes or (
-                var.is_state_variable() and right.contains_writeable_call
-            ):
-                raise CodegenPanic("unreachable")
+        indexes_dynarray = any(
+            isinstance(subscript.value._metadata.get("type"), DArrayT)
+            for subscript in self.stmt.target.get_descendants(vy_ast.Subscript, include_self=True)
+        )
+        if indexes_dynarray:
+            for var in target.referenced_variables:
+                if var.typ._is_prim_word:
+                    continue
+                # oob - GHSA-4w26-8p97-f4jp
+                if var in right.variable_writes or (
+                    var.is_state_variable() and right.contains_writeable_call
+                ):
+                    raise CodegenPanic("unreachable")
 
         with target.cache_when_complex("_loc") as (b, target):
             left = IRnode.from_list(LOAD(target), typ=target.typ)
+            # and/or/xor are lowered as raw IR without caching their operands,
+            # and arguments are evaluated right-to-left, so an RHS which writes
+            # the target would run before this load. Cache the value first.
+            if isinstance(self.stmt.op, (vy_ast.BitAnd, vy_ast.BitOr, vy_ast.BitXor)):
+                with left.cache_when_complex("_lhs") as (b1, left):
+                    new_val = Expr.handle_binop(self.stmt.op, left, right, self.context)
+                    return b.resolve(b1.resolve(STORE(target, new_val)))
             new_val = Expr.handle_binop(self.stmt.op, left, right, self.context)
             return b.resolve(STORE(target, new_val))
 
