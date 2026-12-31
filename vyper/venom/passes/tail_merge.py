@@ -88,6 +88,6 @@ class TailMergePass(IRPass):
         for inst in bb.instructions:
             outputs = tuple(_canon_var(out) for out in inst.get_outputs())
             operands = tuple(_canon_operand(op) for op in inst.operands)
-            signature.append((inst.opcode, outputs, operands))
+            signature.append((inst.opcode, outputs, operands, inst.error_msg))
 
         return tuple(signature)
