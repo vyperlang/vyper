@@ -115,7 +115,7 @@ lint = [
     "flake8-bugbear==23.12.2",
     "flake8-use-fstring==1.4",
     "isort==5.13.2",
-    "mypy==1.19",
+    "mypy==2.5",
 ]
 docs = [
     "Pygments==2.18.0",
