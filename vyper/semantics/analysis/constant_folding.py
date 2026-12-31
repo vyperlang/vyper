@@ -84,10 +84,10 @@ class ConstantFolder(VyperNodeVisitorBase[None]):
         return node
 
     def visit_Name(self, node) -> vy_ast.ExprNode:
-        try:
-            return self._constants[node.id]
-        except KeyError:
+        ret = self._constants.get(node.id)
+        if ret is None:
             raise UnfoldableNode("unknown name", node)
+        return ret
 
     def visit_Attribute(self, node) -> vy_ast.ExprNode:
         namespace = get_namespace()

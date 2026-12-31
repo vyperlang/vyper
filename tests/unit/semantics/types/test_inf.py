@@ -1099,6 +1099,22 @@ def tuple_value() -> (uint256, Bytes[INF]):
     compiler.compile_code(code, settings=settings)
 
 
+def test_folded_constant_keeps_declared_bounds():
+    code = """
+C: constant(DynArray[Bytes[3], 2]) = [b"a"]
+
+@external
+def foo() -> DynArray[Bytes[INF], INF]:
+    return C
+    """
+    module = compiler.CompilerData(code, settings=Settings(experimental_codegen=True))
+    (ret,) = module.annotated_vyper_module.get_descendants(vy_ast.Return)
+    assert ret.value._metadata["type"] == DArrayT(BytesT(INF), INF)
+    folded = ret.value.get_folded_value()
+    assert folded._metadata["type"] == DArrayT(BytesT(3), 2)
+    assert folded.elements[0]._metadata["type"] == BytesT(3)
+
+
 def test_inf_pure_param(compile_inf_code):
     code = """
 @pure
