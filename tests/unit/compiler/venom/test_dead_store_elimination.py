@@ -1400,3 +1400,59 @@ def test_dse_same_allocation_non_fixed_offset():
     """
 
     _check_no_change(pre)
+
+
+@pytest.mark.parametrize("overwrite", ["mstore %p, 7", "calldatacopy %p, 0, 32"])
+def test_store_into_previous_dalloca_run_is_live(overwrite):
+    """
+    Each run of a `dalloca` returns a new region. The next iteration's
+    write through `%p` goes to a new buffer, so it does not overwrite
+    `mstore %p, 99`, which `%v` reads in the iteration after.
+    """
+    pre = f"""
+    main:
+        %a0 = dalloca 32
+        jmp @header
+    header:
+        %v = phi @main, %a0, @latch, %p
+        %c = source
+        jnz %c, @body, @exit
+    body:
+        %p = dalloca 32
+        {overwrite}
+        %k = source
+        jnz %k, @read, @latch
+    read:
+        %t = mload %v
+        sstore 0, %t
+        jmp @latch
+    latch:
+        mstore %p, 99
+        jmp @header
+    exit:
+        stop
+    """
+    _check_no_change(pre)
+
+
+def test_store_overwritten_before_dalloca_reruns_is_dead():
+    pre = """
+    main:
+        jmp @header
+    header:
+        %c = source
+        jnz %c, @body, @exit
+    body:
+        %p = dalloca 32
+        mstore %p, 1
+        jmp @next
+    next:
+        mstore %p, 2
+        %t = mload %p
+        sstore 0, %t
+        jmp @header
+    exit:
+        stop
+    """
+    post = pre.replace("mstore %p, 1", "nop")
+    _check_pre_post(pre, post, hevm=False)
