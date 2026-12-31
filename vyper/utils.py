@@ -282,6 +282,9 @@ def unsigned_to_signed(int_, bits, strict=False):
     if strict:
         lo, hi = int_bounds(signed=False, bits=bits)
         assert lo <= int_ <= hi, int_
+    if bits == 0:
+        # no sign bit (e.g. an empty bytestring)
+        return int_
     if int_ > (2 ** (bits - 1)) - 1:
         return int_ - (2**bits)
     return int_
