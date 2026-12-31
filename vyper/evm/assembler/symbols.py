@@ -129,6 +129,18 @@ def resolve_symbols(
     # magic -- probably the assembler should actually add this label
     _add_to_symbol_map(symbol_map, Label("code_end"), pc)
 
+    for item in assembly:
+        if isinstance(item, PUSHLABEL):
+            referenced = item.label
+        elif isinstance(item, PUSH_OFST) and isinstance(item.label, Label):
+            referenced = item.label
+        elif isinstance(item, DATA_ITEM) and isinstance(item.data, Label):
+            referenced = item.data
+        else:
+            continue
+        if referenced not in symbol_map:
+            raise CompilerPanic(f"assembly references undefined label: {referenced}")
+
     return symbol_map, const_map, source_map
 
 
