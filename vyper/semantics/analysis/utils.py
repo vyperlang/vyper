@@ -452,7 +452,7 @@ def get_modifiability(node: vy_ast.ExprNode) -> Modifiability:
         # get_modifiability -> get_expr_info -> get_exact_type_from_node
         # and `get_exact_type_from_node` fails on types like `uint256[3]`, `Bytes`
 
-        return call_type._modifiability  # type: ignore[attr-defined]
+        return call_type._modifiability
 
     return get_expr_info(node).modifiability
 
