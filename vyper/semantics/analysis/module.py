@@ -804,6 +804,11 @@ class ModuleAnalyzer(VyperNodeVisitorBase[None]):
         assert isinstance(node.target, vy_ast.Name)
         name = node.target.id
 
+        # not in `RESERVED_KEYWORDS`, since these are valid function names. a
+        # getter with one of these names would become that special function.
+        if name in ("__init__", "__default__"):
+            raise StructureException(f"'{name}' is a reserved keyword", node)
+
         if not self.ast.settings.nonreentrancy_by_default and node.is_reentrant:
             raise StructureException(
                 "reentrant() is not allowed without `pragma nonreentrancy on`", node
