@@ -36,6 +36,7 @@ from vyper.semantics.analysis.base import (
 from vyper.semantics.analysis.common import VyperNodeVisitorBase
 from vyper.semantics.analysis.utils import (
     get_common_types,
+    get_default_int_type,
     get_exact_type_from_node,
     get_expr_info,
     get_possible_types_from_node,
@@ -1372,7 +1373,7 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
             # membership in list literal - `x in [a, b, c]`
             # needle: ltyp, haystack: rtyp
             if isinstance(node.right, vy_ast.List):
-                ltyp = get_common_types(node.left, *node.right.elements).pop()
+                ltyp = get_default_int_type(get_common_types(node.left, *node.right.elements))
 
                 rlen = len(node.right.elements)
                 if rlen == 0:
@@ -1398,7 +1399,7 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
 
         else:
             # ex. a < b
-            cmp_typ = get_common_types(node.left, node.right).pop()
+            cmp_typ = get_default_int_type(get_common_types(node.left, node.right))
 
             self.visit(node.left, cmp_typ)
             self.visit(node.right, cmp_typ)
@@ -1457,8 +1458,9 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
         if isinstance(base_type, HashMapT):
             index_type = base_type.key_type
         else:
-            # Arrays allow most int types as index: Take the least specific
-            index_type = get_possible_types_from_node(node.slice).pop()
+            # Arrays allow most int types as index: prefer int256/uint256 for
+            # literal-only index expressions rather than the narrowest candidate
+            index_type = get_default_int_type(get_possible_types_from_node(node.slice))
 
         self.visit(node.value, base_type)
         self.visit(node.slice, index_type)
