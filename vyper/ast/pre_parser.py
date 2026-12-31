@@ -1,3 +1,4 @@
+import ast as python_ast
 import enum
 import io
 import re
@@ -223,6 +224,16 @@ CUSTOM_STATEMENT_TYPES = {"log": "Log"}
 # expression types that are replaced with `await`
 CUSTOM_EXPRESSION_TYPES = {"extcall": "ExtCall", "staticcall": "StaticCall"}
 
+# vyper ast type => the keyword it was written with
+_KEYWORDS_BY_TYPE = {
+    vyper_type: keyword
+    for types in (VYPER_CLASS_TYPES, CUSTOM_STATEMENT_TYPES, CUSTOM_EXPRESSION_TYPES)
+    for keyword, vyper_type in types.items()
+}
+
+# a translated keyword, right before an operator which declares or assigns to a name
+_KEYWORD_AS_TARGET = re.compile(r"\b(class|yield|await)\s*(?=:|=|[^\w\s()\[\]{}]{1,2}=)")
+
 
 class PreParser:
     # Compilation settings based on the directives in the source code
@@ -395,3 +406,42 @@ class PreParser:
             return 0
 
         return shift
+
+    def get_misused_keyword(self, lineno: int, col: int) -> Optional[str]:
+        """
+        Given the position of a python syntax error in the reformatted code, return
+        the vyper keyword which was used as a name there (e.g. `def log():`), if any
+        """
+        # split lines like python does, `\r` counts as a newline too
+        lines = list(io.StringIO(self.reformatted_code, newline=""))
+        if lineno > len(lines):
+            return None
+        line = lines[lineno - 1]
+
+        # python either reports the keyword itself, or the operator right after it
+        start = col
+        for m in _KEYWORD_AS_TARGET.finditer(line):
+            if m.end() == col:
+                start = m.start()
+
+        vyper_type = self.keyword_translations.get((lineno, start))
+        if vyper_type is None:
+            return None
+
+        # the keyword can also be used correctly, e.g. if a comma is missing before it.
+        # it was used as a name only if replacing it with a name gets rid of the error
+        python_keyword_len = len("yield")  # same for `await` and `class`
+        name = "_" * python_keyword_len
+        lines[lineno - 1] = line[:start] + name + line[start + python_keyword_len :]
+        try:
+            python_ast.parse("".join(lines))
+        except SyntaxError as e:
+            # there can be another error further down
+            if e.lineno is None or e.lineno <= lineno:
+                return None
+        except (RecursionError, MemoryError):
+            # the rest of the code is too complex for python to parse.
+            # the original error is still valid, so report it without a hint
+            return None
+
+        return _KEYWORDS_BY_TYPE[vyper_type]

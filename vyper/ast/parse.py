@@ -1,6 +1,7 @@
 import ast as python_ast
 import copy
 import pickle
+import re
 import tokenize
 from decimal import Decimal
 from functools import cached_property
@@ -81,19 +82,19 @@ def _parse_to_ast(
         py_ast = python_ast.parse(pre_parser.reformatted_code)
     except SyntaxError as e:
         offset = get_syntax_error_offset(e)
+        keyword = None
 
-        # adjust the column of the error if it was modified by the pre-parser
         if offset is not None and e.lineno is not None:  # help mypy
+            keyword = pre_parser.get_misused_keyword(e.lineno, offset)
+            # adjust the column of the error if it was modified by the pre-parser
             offset += pre_parser.shift_for(e.lineno, offset)
 
         new_e = SyntaxException(e.msg, vyper_source, e.lineno, offset)
 
-        likely_errors = ("staticall", "staticcal")
-        tmp = str(new_e)
-        for s in likely_errors:
-            if s in tmp:
-                new_e._hint = "did you mean `staticcall`?"
-                break
+        if keyword is not None:
+            new_e._hint = f"`{keyword}` is a keyword and cannot be used as a name here"
+        elif re.search(r"\b(staticall|staticcal)\b", str(new_e)):
+            new_e._hint = "did you mean `staticcall`?"
 
         raise new_e from None
 
