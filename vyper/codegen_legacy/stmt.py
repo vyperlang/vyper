@@ -19,6 +19,7 @@ from vyper.codegen_legacy.core import (
 )
 from vyper.codegen_legacy.expr import Expr
 from vyper.codegen_legacy.return_ import make_return_stmt
+from vyper.codegen_shared.augassign import indexes_into_dynarray
 from vyper.codegen_shared.writeable_calls import contains_writeable_call
 from vyper.exceptions import CodegenPanic, TypeCheckFailure, tag_exceptions
 from vyper.semantics.types import DArrayT, ErrorT, TupleT
@@ -343,19 +344,25 @@ class Stmt:
             # single word load/stores are atomic.
             raise TypeCheckFailure("unreachable")
 
-        for var in target.referenced_variables:
-            if var.typ._is_prim_word:
-                continue
-            # oob - GHSA-4w26-8p97-f4jp
-            if var in right.variable_writes or (
-                var.is_state_variable() and right.contains_writeable_call
-            ):
-                raise CodegenPanic("unreachable")
+        # oob - GHSA-4w26-8p97-f4jp. the target is bounds-checked before the
+        # rhs is evaluated. only the length of a dynamic array can change
+        # after the check, the location of any other target is fixed.
+        if indexes_into_dynarray(self.stmt.target):
+            for var in target.referenced_variables:
+                if var.typ._is_prim_word:
+                    continue
+                if var in right.variable_writes or (
+                    var.is_state_variable() and right.contains_writeable_call
+                ):
+                    raise CodegenPanic("unreachable")
 
-        with target.cache_when_complex("_loc") as (b, target):
+        with target.cache_when_complex("_loc") as (b1, target):
             left = IRnode.from_list(LOAD(target), typ=target.typ)
-            new_val = Expr.handle_binop(self.stmt.op, left, right, self.context)
-            return b.resolve(STORE(target, new_val))
+            # load the target before the rhs is evaluated, which can write to
+            # it. `handle_binop` does not do that for the bitwise operators.
+            with left.cache_when_complex("_lhs") as (b2, left):
+                new_val = Expr.handle_binop(self.stmt.op, left, right, self.context)
+                return b1.resolve(b2.resolve(STORE(target, new_val)))
 
     def parse_Continue(self):
         return IRnode.from_list("continue")

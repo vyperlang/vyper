@@ -191,6 +191,183 @@ def test_augassign_rhs_references_lhs2(get_contract, source):
     assert c.entry() == [1, 2]
 
 
+# the rhs writes to the variable of the target, but the location of the target
+# cannot be invalidated because it is not an element of a dynamic array.
+@pytest.mark.parametrize(
+    "source",
+    [
+        # another key of the same mapping
+        """
+m: HashMap[uint256, uint256]
+
+def write() -> uint256:
+    self.m[1] = 7
+    return 5
+
+@external
+def entry() -> (uint256, uint256):
+    self.m[0] = 10
+    self.m[0] += self.write()
+    return self.m[0], self.m[1]
+    """,
+        # nested mapping
+        """
+m: HashMap[uint256, HashMap[address, uint256]]
+
+def write() -> uint256:
+    self.m[0][self] = 7
+    return 5
+
+@external
+def entry() -> (uint256, uint256):
+    self.m[0][msg.sender] = 10
+    self.m[0][msg.sender] += self.write()
+    return self.m[0][msg.sender], self.m[0][self]
+    """,
+        # another field of the same struct
+        """
+struct S:
+    a: uint256
+    b: uint256
+
+s: S
+
+def write() -> uint256:
+    self.s.b = 7
+    return 5
+
+@external
+def entry() -> (uint256, uint256):
+    self.s.a = 10
+    self.s.a += self.write()
+    return self.s.a, self.s.b
+    """,
+        # another element of the same static array
+        """
+a: uint256[3]
+
+def write() -> uint256:
+    self.a[2] = 7
+    return 5
+
+@external
+def entry(ix: uint256 = 1) -> (uint256, uint256):
+    self.a[ix] = 10
+    self.a[ix] += self.write()
+    return self.a[ix], self.a[2]
+    """,
+        # struct with a dynamic array, but the target is not in the array
+        """
+struct S:
+    a: uint256
+    b: DynArray[uint256, 2]
+
+@external
+def entry() -> (uint256, uint256):
+    s: S = S(a=10, b=[7, 5])
+    s.a += s.b.pop()
+    return s.a, s.b[0]
+    """,
+        # a dynamic array is only used to compute the key
+        """
+m: HashMap[uint256, uint256]
+keys: DynArray[uint256, 2]
+
+@external
+def entry() -> (uint256, uint256):
+    self.keys = [7, 5]
+    self.m[7] = 10
+    self.m[self.keys[0]] += self.keys.pop()
+    return self.m[7], self.keys[0]
+    """,
+        # external call which writes to the same mapping
+        """
+interface Foo:
+    def foo() -> uint256: nonpayable
+
+m: HashMap[uint256, uint256]
+
+@external
+def foo() -> uint256:
+    self.m[1] = 7
+    return 5
+
+@external
+def entry() -> (uint256, uint256):
+    self.m[0] = 10
+    self.m[0] += extcall Foo(self).foo()
+    return self.m[0], self.m[1]
+    """,
+    ],
+)
+def test_augassign_rhs_writes_lhs_fixed_location(get_contract, source):
+    c = get_contract(source)
+    assert c.entry() == (15, 7)
+
+
+# the target is loaded before the rhs is evaluated, also if the rhs overwrites
+# the target itself.
+@pytest.mark.parametrize("target", ["self.x", "self.a[1]", "self.m[1]", "self.s.a"])
+@pytest.mark.parametrize(
+    "op,expected",
+    [
+        ("+", 13 + 7),
+        ("-", 13 - 7),
+        ("*", 13 * 7),
+        ("//", 13 // 7),
+        ("%", 13 % 7),
+        ("&", 13 & 7),
+        ("|", 13 | 7),
+        ("^", 13 ^ 7),
+        ("<<", 13 << 7),
+        (">>", 13 >> 7),
+    ],
+)
+def test_augassign_rhs_overwrites_lhs(get_contract, target, op, expected):
+    source = f"""
+struct S:
+    a: uint256
+    b: uint256
+
+x: uint256
+a: uint256[2]
+m: HashMap[uint256, uint256]
+s: S
+
+def write() -> uint256:
+    {target} = 2
+    return 7
+
+@external
+def entry() -> uint256:
+    {target} = 13
+    {target} {op}= self.write()
+    return {target}
+    """
+    c = get_contract(source)
+    assert c.entry() == expected
+
+
+def test_augassign_rhs_writes_lhs_static_array_oob(get_contract, tx_failed):
+    source = """
+a: uint256[3]
+
+def write() -> uint256:
+    self.a[2] = 7
+    return 5
+
+@external
+def entry(ix: uint256) -> uint256:
+    self.a[ix] += self.write()
+    return self.a[ix]
+    """
+    c = get_contract(source)
+    assert c.entry(1) == 5
+
+    with tx_failed():
+        c.entry(3)
+
+
 @pytest.mark.requires_evm_version("cancun")
 def test_augassign_rhs_references_lhs_transient(get_contract):
     source = """
