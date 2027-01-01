@@ -614,7 +614,8 @@ class VenomCompiler:
         stack_height_bound: int | None = None,
     ) -> int | None:
         # the input block is a splitter block, like jnz or djmp
-        assert len(in_bbs := self.cfg.cfg_in(basicblock)) == 1
+        in_bbs = self.cfg.cfg_in(basicblock)
+        assert len(in_bbs) == 1
         in_bb = in_bbs.first()
         assert len(self.cfg.cfg_out(in_bb)) > 1
 

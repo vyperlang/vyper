@@ -100,3 +100,65 @@ def test_single_use_expansion_phi_operand_live_after_join():
     """
 
     _check_pre_post(pre, post)
+
+
+def test_single_use_expansion_edge_copy_in_later_phi_block():
+    """
+    `s` comes before `b` in block order and has two phis reading `%x`
+    from `b`, so `%x` gets an edge copy in `b` before `b`'s own phi is
+    processed. The copy becomes `b`'s first non-phi instruction; the
+    live-in check for `b`'s phi must not look it up in liveness, which
+    was computed before the copy existed.
+    """
+    pre = """
+    main:
+        %a = calldataload 0
+        %b = calldataload 32
+        jnz %a, @p1, @p2
+    s:
+        %s1 = phi @b, %x, @q, %b
+        %s2 = phi @b, %x, @q, %a
+        sstore 0, %s1
+        sstore 1, %s2
+        stop
+    p1:
+        jnz %b, @b, @q
+    p2:
+        jmp @b
+    q:
+        jmp @s
+    b:
+        %x = phi @p1, %a, @p2, %b
+        jmp @s
+    """
+
+    post = """
+    main:
+        %1 = 0
+        %a = calldataload %1
+        %2 = 32
+        %b = calldataload %2
+        %3 = %a
+        jnz %3, @p1, @p2
+    s:
+        %s1 = phi @b, %4, @q, %b
+        %s2 = phi @b, %x, @q, %a
+        %5 = 0
+        sstore %5, %s1
+        %6 = 1
+        sstore %6, %s2
+        stop
+    p1:
+        %7 = %b
+        jnz %7, @b, @q
+    p2:
+        jmp @b
+    q:
+        jmp @s
+    b:
+        %x = phi @p1, %a, @p2, %b
+        %4 = %x
+        jmp @s
+    """
+
+    _check_pre_post(pre, post)
