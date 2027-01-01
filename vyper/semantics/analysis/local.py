@@ -13,6 +13,7 @@ from vyper.exceptions import (
     FunctionDeclarationException,
     ImmutableViolation,
     InvalidOperation,
+    InvalidReference,
     InvalidType,
     IteratorException,
     NonPayableViolation,
@@ -43,7 +44,7 @@ from vyper.semantics.analysis.utils import (
     validate_expected_type,
 )
 from vyper.semantics.data_locations import DataLocation
-from vyper.semantics.environment import CONSTANT_ENVIRONMENT_VARS
+from vyper.semantics.environment import CONSTANT_ENVIRONMENT_VARS, _EnvType
 from vyper.semantics.namespace import override_global_namespace
 from vyper.semantics.types import (
     TYPE_T,
@@ -58,6 +59,7 @@ from vyper.semantics.types import (
     FlagT,
     HashMapT,
     IntegerT,
+    ModuleT,
     SArrayT,
     SelfT,
     StringT,
@@ -1045,6 +1047,8 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
         return ret
 
     def visit(self, node, typ):
+        from vyper.builtins._signatures import BuiltinFunctionT
+
         if typ is not VOID_TYPE and not isinstance(typ, TYPE_T):
             validate_expected_type(node, typ)
 
@@ -1085,6 +1089,19 @@ class ExprVisitor(VyperNodeVisitorBase[None]):
 
                 self.func.mark_variable_writes(info._writes)
                 self.func.mark_variable_reads(info._reads)
+
+        # Function references are only valid as the target of a call.
+        if isinstance(typ, (MemberFunctionT, ContractFunctionT, BuiltinFunctionT)):
+            if not (isinstance(node.parent, vy_ast.Call) and node.parent.func is node):
+                raise StructureException(
+                    f"{typ} cannot be referenced directly, it must be called", node
+                )
+
+        if isinstance(typ, (ModuleT, _EnvType)):
+            if not (isinstance(node.parent, vy_ast.Attribute) and node is node.parent.value):
+                raise InvalidReference(
+                    f"{typ} cannot be referenced directly, access an attribute instead", node
+                )
 
         # validate and annotate folded value
         if node.has_folded_value:

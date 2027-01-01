@@ -99,7 +99,6 @@ class ContractFunctionT(VyperType):
     typeclass = "contract_function"
 
     _is_callable = True
-    _is_non_value = True
 
     # the return value is only known at runtime
     _modifiability = Modifiability.MODIFIABLE
@@ -1178,7 +1177,6 @@ class MemberFunctionT(VyperType):
 
     typeclass = "member_function"
     _is_callable = True
-    _is_non_value = True
 
     # the return value is only known at runtime
     _modifiability = Modifiability.MODIFIABLE

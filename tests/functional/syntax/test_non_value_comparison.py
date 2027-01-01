@@ -1,18 +1,20 @@
 import pytest
 
 from vyper import compiler
-from vyper.exceptions import InvalidOperation, TypeMismatch
+from vyper.exceptions import InvalidReference, StructureException, TypeMismatch
 
 # types which exist only so the compiler can typecheck a call or an
 # attribute access. they have no runtime representation, so there is
 # nothing to compare.
 # each entry: (preamble, function arguments, non-value expression)
-NON_VALUES = [
+FUNCTIONS = [
     ("", "xs: DynArray[uint256, 3]", "xs.append"),  # MemberFunctionT
     ("", "xs: DynArray[uint256, 3]", "xs.pop"),  # MemberFunctionT
     ("@internal\ndef bar():\n    pass", "", "self.bar"),  # ContractFunctionT
     ("interface I:\n    def f(): nonpayable", "i: I", "i.f"),  # ContractFunctionT
     ("", "", "len"),  # BuiltinFunctionT
+]
+NAMESPACES = [
     ("import math", "", "math"),  # ModuleT
     ("", "", "msg"),  # _EnvType
     ("", "", "block"),  # _EnvType
@@ -41,25 +43,34 @@ def foo({args}):
     """
 
 
-@pytest.mark.parametrize("preamble,args,expr", NON_VALUES)
-@pytest.mark.parametrize("op", ["==", "!="])
-def test_non_value_equality(preamble, args, expr, op):
-    # both sides have the same type, so the type itself has to reject
-    # the operation
-    code = _contract(preamble, args, f"assert {expr} {op} {expr}")
-    with pytest.raises(InvalidOperation):
+INVALID_REFERENCES = [(*case, StructureException) for case in FUNCTIONS] + [
+    (*case, InvalidReference) for case in NAMESPACES
+]
+
+
+@pytest.mark.parametrize("preamble,args,expr,error", INVALID_REFERENCES)
+@pytest.mark.parametrize("op", ["==", "!=", "in", "not in"])
+def test_non_value_comparison(preamble, args, expr, error, op):
+    rhs = f"[{expr}, {expr}]" if op in ("in", "not in") else expr
+    code = _contract(preamble, args, f"assert {expr} {op} {rhs}")
+    with pytest.raises(error):
         compiler.compile_code(code)
 
 
-@pytest.mark.parametrize("preamble,args,expr", NON_VALUES)
-@pytest.mark.parametrize("op", ["in", "not in"])
-def test_non_value_membership(preamble, args, expr, op):
-    code = _contract(preamble, args, f"assert {expr} {op} [{expr}, {expr}]")
-    with pytest.raises(InvalidOperation):
+@pytest.mark.parametrize("preamble,args,expr,error", INVALID_REFERENCES)
+def test_non_value_in_list(preamble, args, expr, error):
+    code = _contract(preamble, args, f"assert len([{expr}]) > 0")
+    with pytest.raises(error):
         compiler.compile_code(code)
 
 
-@pytest.mark.parametrize("preamble,args,expr", NON_VALUES)
+def test_environment_in_conditional():
+    code = _contract("", "c: bool", "assert (msg if c else msg).sender == self")
+    with pytest.raises(InvalidReference):
+        compiler.compile_code(code)
+
+
+@pytest.mark.parametrize("preamble,args,expr", FUNCTIONS + NAMESPACES)
 @pytest.mark.parametrize("typ,value", VALUES)
 @pytest.mark.parametrize("op", ["==", "!="])
 @pytest.mark.parametrize("non_value_on_left", [True, False])
@@ -78,7 +89,7 @@ def test_different_member_functions():
 def foo(xs: DynArray[uint256, 3]):
     assert xs.append == xs.pop
     """
-    with pytest.raises((InvalidOperation, TypeMismatch)):
+    with pytest.raises(StructureException):
         compiler.compile_code(code)
 
 
