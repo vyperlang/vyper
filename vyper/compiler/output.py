@@ -17,8 +17,8 @@ from vyper.ir import compile_ir
 from vyper.semantics.types.function import ContractFunctionT, FunctionVisibility, StateMutability
 from vyper.semantics.types.user import ErrorT, EventT
 from vyper.typing import StorageLayout
-from vyper.utils import OrderedSet, safe_relpath
-from vyper.warnings import ContractSizeLimit, vyper_warn
+from vyper.utils import EIP_170_LIMIT, OrderedSet, safe_relpath
+from vyper.warnings import vyper_warn
 
 
 def build_ast_dict(compiler_data: CompilerData) -> dict:
@@ -480,28 +480,21 @@ def build_symbol_map_runtime(compiler_data: CompilerData) -> dict[str, int]:
 
 
 def build_bytecode_output(compiler_data: CompilerData) -> str:
-    return f"0x{compiler_data.bytecode.hex()}"
+    # The deploy bytecode embeds the runtime bytecode, so only contracts
+    # exceeding EIP-170 overall can have an oversized runtime. Forcing
+    # `bytecode_runtime` here triggers the cached size warning in legacy
+    # mode without penalizing small contracts.
+    bytecode = compiler_data.bytecode
+    if len(bytecode) > EIP_170_LIMIT:
+        _ = compiler_data.bytecode_runtime
+    return f"0x{bytecode.hex()}"
 
 
 def build_blueprint_bytecode_output(compiler_data: CompilerData) -> str:
     return f"0x{compiler_data.blueprint_bytecode.hex()}"
 
 
-# EIP-170. Ref: https://eips.ethereum.org/EIPS/eip-170
-EIP170_CONTRACT_SIZE_LIMIT: int = 2**14 + 2**13
-
-
 def build_bytecode_runtime_output(compiler_data: CompilerData) -> str:
-    compiled_bytecode_runtime_length = len(compiler_data.bytecode_runtime)
-    # NOTE: we should actually add the size of the immutables section to this.
-    if compiled_bytecode_runtime_length > EIP170_CONTRACT_SIZE_LIMIT:
-        vyper_warn(
-            ContractSizeLimit(
-                f"Length of compiled bytecode is bigger than Ethereum contract size limit "
-                "(see EIP-170: https://eips.ethereum.org/EIPS/eip-170): "
-                f"{compiled_bytecode_runtime_length}b > {EIP170_CONTRACT_SIZE_LIMIT}b"
-            )
-        )
     return f"0x{compiler_data.bytecode_runtime.hex()}"
 
 
