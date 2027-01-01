@@ -250,7 +250,7 @@ def _allocate_with_overrides_r(
         if isinstance(node, vy_ast.InitializesDecl):
             module_info = node._metadata["initializes_info"].module_info
 
-            sub_path = [*path, module_info.alias]
+            sub_path = [*path, *_get_initializes_path(node)]
             _allocate_with_overrides_r(
                 module_info.module_node, layout, allocator, global_nonreentrant_slot, sub_path
             )
@@ -363,6 +363,52 @@ def _allocate_layout_r(
         varinfo.set_position(VarOffset(offset))
 
 
+def _get_initializes_path(node: vy_ast.InitializesDecl) -> list[str]:
+    module_ref = node.annotation
+    if isinstance(module_ref, vy_ast.Subscript):
+        module_ref = module_ref.value
+
+    path: list[str] = []
+    while isinstance(module_ref, vy_ast.Attribute):
+        path.append(module_ref.attr)
+        module_ref = module_ref.value
+
+    assert isinstance(module_ref, vy_ast.Name)
+    path.append(module_ref.id)
+    path.reverse()
+    return path
+
+
+def _merge_layout(dst: InsertableOnceDict[str, dict], src: InsertableOnceDict[str, dict]) -> None:
+    for k, v in src.items():
+        existing = dst.get(k)
+        if isinstance(existing, InsertableOnceDict) and isinstance(v, InsertableOnceDict):
+            _merge_layout(existing, v)
+        else:
+            dst[k] = v
+
+
+def _insert_module_layout(
+    root: InsertableOnceDict[str, dict], path: list[str], sub_layout: InsertableOnceDict[str, dict]
+) -> None:
+    cur = root
+    for segment in path[:-1]:
+        existing = cur.get(segment)
+        if existing is None:
+            existing = InsertableOnceDict()
+            cur[segment] = existing
+        elif not isinstance(existing, InsertableOnceDict):  # pragma: nocover
+            raise CompilerPanic(f"unexpected layout collision at {segment}")
+        cur = existing
+
+    last = path[-1]
+    existing = cur.get(last)
+    if isinstance(existing, InsertableOnceDict):
+        _merge_layout(existing, sub_layout)
+    else:
+        cur[last] = sub_layout
+
+
 # get the layout for export
 def generate_layout_export(vyper_module: vy_ast.Module):
     return _generate_layout_export_r(vyper_module)
@@ -375,7 +421,7 @@ def _generate_layout_export_r(vyper_module):
         if isinstance(node, vy_ast.InitializesDecl):
             module_info = node._metadata["initializes_info"].module_info
             module_layout = _generate_layout_export_r(module_info.module_node)
-            module_alias = module_info.alias
+            module_path = _get_initializes_path(node)
             for layout_key in module_layout.keys():
                 assert layout_key in _LAYOUT_KEYS.values()
 
@@ -388,7 +434,7 @@ def _generate_layout_export_r(vyper_module):
 
                 # add the module as a nested dict, but only if it is non-empty
                 if len(module_layout[layout_key]) != 0:
-                    ret[layout_key][module_alias] = module_layout[layout_key]
+                    _insert_module_layout(ret[layout_key], module_path, module_layout[layout_key])
 
             continue
 

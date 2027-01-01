@@ -1,5 +1,8 @@
+import pytest
+
 from vyper.compiler import compile_code
 from vyper.evm.opcodes import version_check
+from vyper.exceptions import StructureException
 
 from .utils import adjust_storage_layout_for_cancun
 
@@ -404,3 +407,277 @@ a: public(uint256)
         }
 
     assert storage_layout == out["storage_layout"]
+
+
+def test_storage_layout_dotted_initializes_var_collision(make_input_bundle):
+    # GH 5462: `initializes: a.l` should nest under `a.l` rather than colliding
+    # with a top-level variable named `l`.
+    lib_l = """
+x: uint256
+    """
+    lib_a = """
+import l
+    """
+    main = """
+import a
+
+initializes: a.l
+
+l: uint256
+    """
+    input_bundle = make_input_bundle({"l.vy": lib_l, "a.vy": lib_a})
+
+    expected_layout = {
+        "storage_layout": {
+            "a": {"l": {"x": {"slot": 1, "type": "uint256", "n_slots": 1}}},
+            "l": {"slot": 2, "type": "uint256", "n_slots": 1},
+        }
+    }
+    adjust_storage_layout_for_cancun(expected_layout)
+
+    out = compile_code(main, input_bundle=input_bundle, output_formats=["layout"])
+    assert out["layout"] == expected_layout
+
+
+def test_storage_layout_dotted_initializes_immutable_collision(make_input_bundle):
+    lib_l = """
+IMM: immutable(uint256)
+
+@deploy
+def __init__():
+    self.IMM = 1
+    """
+    lib_a = """
+import l
+
+A_IMM: immutable(uint256)
+
+@deploy
+def __init__():
+    self.A_IMM = 2
+    """
+    main = """
+import a
+
+initializes: a
+initializes: a.l
+
+l: immutable(uint256)
+
+@deploy
+def __init__():
+    a.__init__()
+    a.l.__init__()
+    self.l = 3
+    """
+    input_bundle = make_input_bundle({"l.vy": lib_l, "a.vy": lib_a})
+
+    out = compile_code(main, input_bundle=input_bundle, output_formats=["layout"])
+    assert out["layout"] == {
+        "code_layout": {
+            "a": {
+                "A_IMM": {"length": 32, "offset": 0, "type": "uint256"},
+                "l": {"IMM": {"length": 32, "offset": 32, "type": "uint256"}},
+            },
+            "l": {"length": 32, "offset": 64, "type": "uint256"},
+        }
+    }
+
+
+@pytest.mark.requires_evm_version("cancun")
+def test_storage_layout_dotted_initializes_transient_collision(make_input_bundle):
+    lib_l = """
+x: transient(uint256)
+    """
+    lib_a = """
+import l
+    """
+    main = """
+import a
+
+initializes: a.l
+
+l: transient(uint256)
+    """
+    input_bundle = make_input_bundle({"l.vy": lib_l, "a.vy": lib_a})
+
+    out = compile_code(main, input_bundle=input_bundle, output_formats=["layout"])
+    assert out["layout"] == {
+        "transient_storage_layout": {
+            "a": {"l": {"x": {"slot": 1, "type": "uint256", "n_slots": 1}}},
+            "l": {"slot": 2, "type": "uint256", "n_slots": 1},
+        }
+    }
+
+
+def test_storage_layout_dotted_initializes_siblings_same_leaf(make_input_bundle):
+    l1 = """
+x: uint256
+    """
+    l2 = """
+y: uint256
+    """
+    lib_a = """
+import l1 as l
+    """
+    lib_b = """
+import l2 as l
+    """
+    main = """
+import a
+import b
+
+initializes: a.l
+initializes: b.l
+    """
+    input_bundle = make_input_bundle({"l1.vy": l1, "l2.vy": l2, "a.vy": lib_a, "b.vy": lib_b})
+
+    expected_layout = {
+        "storage_layout": {
+            "a": {"l": {"x": {"slot": 1, "type": "uint256", "n_slots": 1}}},
+            "b": {"l": {"y": {"slot": 2, "type": "uint256", "n_slots": 1}}},
+        }
+    }
+    adjust_storage_layout_for_cancun(expected_layout)
+
+    out = compile_code(main, input_bundle=input_bundle, output_formats=["layout"])
+    assert out["layout"] == expected_layout
+
+
+@pytest.mark.parametrize("parent_first", [True, False])
+def test_storage_layout_dotted_initializes_with_parent(make_input_bundle, parent_first):
+    lib_d = """
+z: uint256
+    """
+    lib_c = """
+import d
+
+y: uint256
+    """
+    lib_a = """
+import c
+
+initializes: c.d
+
+w: uint256
+    """
+    if parent_first:
+        inits = "initializes: a\ninitializes: a.c"
+        z_slot, w_slot, y_slot = 1, 2, 3
+    else:
+        inits = "initializes: a.c\ninitializes: a"
+        y_slot, z_slot, w_slot = 1, 2, 3
+
+    main = f"""
+import a
+
+{inits}
+    """
+    input_bundle = make_input_bundle({"d.vy": lib_d, "c.vy": lib_c, "a.vy": lib_a})
+
+    expected_layout = {
+        "storage_layout": {
+            "a": {
+                "c": {
+                    "d": {"z": {"slot": z_slot, "type": "uint256", "n_slots": 1}},
+                    "y": {"slot": y_slot, "type": "uint256", "n_slots": 1},
+                },
+                "w": {"slot": w_slot, "type": "uint256", "n_slots": 1},
+            }
+        }
+    }
+    adjust_storage_layout_for_cancun(expected_layout)
+
+    out = compile_code(main, input_bundle=input_bundle, output_formats=["layout"])
+    assert out["layout"] == expected_layout
+
+
+def test_storage_layout_dotted_initializes_nonreentrant_only(make_input_bundle):
+    lib_l = """
+@external
+@nonreentrant
+def f():
+    pass
+    """
+    lib_a = """
+import l
+    """
+    main = """
+import a
+
+initializes: a.l
+
+l: uint256
+    """
+    input_bundle = make_input_bundle({"l.vy": lib_l, "a.vy": lib_a})
+
+    expected_layout = {
+        "storage_layout": {
+            "$.nonreentrant_key": {"slot": 0, "type": "nonreentrant lock", "n_slots": 1},
+            "l": {"slot": 1, "type": "uint256", "n_slots": 1},
+        }
+    }
+    adjust_storage_layout_for_cancun(expected_layout)
+
+    out = compile_code(main, input_bundle=input_bundle, output_formats=["layout"])
+    assert out["layout"] == expected_layout
+
+
+def test_storage_layout_dotted_initializes_subscript(make_input_bundle):
+    dep = """
+d: uint256
+    """
+    lib_l = """
+import dep
+
+uses: dep
+
+x: uint256
+
+@external
+def read_d() -> uint256:
+    return dep.d
+    """
+    lib_a = """
+import l
+    """
+    main = """
+import dep
+import a
+
+initializes: dep
+initializes: a.l[dep := dep]
+
+l: uint256
+    """
+    input_bundle = make_input_bundle({"dep.vy": dep, "l.vy": lib_l, "a.vy": lib_a})
+
+    expected_layout = {
+        "storage_layout": {
+            "dep": {"d": {"slot": 1, "type": "uint256", "n_slots": 1}},
+            "a": {"l": {"x": {"slot": 2, "type": "uint256", "n_slots": 1}}},
+            "l": {"slot": 3, "type": "uint256", "n_slots": 1},
+        }
+    }
+    adjust_storage_layout_for_cancun(expected_layout)
+
+    out = compile_code(main, input_bundle=input_bundle, output_formats=["layout"])
+    assert out["layout"] == expected_layout
+
+
+def test_invalid_dotted_initializes_non_name_base(make_input_bundle):
+    lib_l = """
+x: uint256
+    """
+    lib_a = """
+import l
+    """
+    main = """
+import a
+
+initializes: (a if True else a).l
+    """
+    input_bundle = make_input_bundle({"l.vy": lib_l, "a.vy": lib_a})
+
+    with pytest.raises(StructureException, match="invalid module"):
+        compile_code(main, input_bundle=input_bundle, output_formats=["layout"])
